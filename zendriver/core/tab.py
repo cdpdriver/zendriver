@@ -41,6 +41,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_DOM_INVALIDATION_EVENTS = (
+    cdp.dom.AttributeModified,
+    cdp.dom.AttributeRemoved,
+    cdp.dom.CharacterDataModified,
+    cdp.dom.ChildNodeCountUpdated,
+    cdp.dom.ChildNodeInserted,
+    cdp.dom.ChildNodeRemoved,
+    cdp.dom.DistributedNodesUpdated,
+    cdp.dom.DocumentUpdated,
+    cdp.dom.InlineStyleInvalidated,
+    cdp.dom.PseudoElementAdded,
+    cdp.dom.PseudoElementRemoved,
+    cdp.dom.SetChildNodes,
+    cdp.dom.ShadowRootPopped,
+    cdp.dom.ShadowRootPushed,
+)
+
 MOUSE_BUTTON_FLAGS = {
     "none": 0,
     "left": 1,
@@ -171,6 +188,8 @@ class Tab(Connection):
         self._window_id = None
         self._mouse_position: tuple[float, float] = (0.0, 0.0)
         self._mouse_buttons = 0
+        for event_type in _DOM_INVALIDATION_EVENTS:
+            self._internal_handlers[event_type].append(self._on_dom_event)
 
     async def _get_dom_document(self, refresh: bool = False) -> cdp.dom.Node:
         """
@@ -178,13 +197,16 @@ class Tab(Connection):
 
         DOM.getDocument(-1, True) serializes the complete node tree, which is the most
         expensive part of a css query. the tree is therefore cached until the document is
-        replaced (navigation, reload, history traversal, DOM.disable) or a node id is not
-        found in it, in which case it is fetched again.
+        replaced (navigation, reload, history traversal, DOM.disable), a DOM mutation
+        event arrives, or a node id is not found in it, in which case it is fetched again.
         """
         if refresh or self._dom_doc is None:
             self._dom_doc = await self.send(cdp.dom.get_document(-1, True))
             self._dom_index = util.build_node_index(self._dom_doc)
         return self._dom_doc
+
+    async def _on_dom_event(self, _event: Any) -> None:
+        self._invalidate_dom_document()
 
     def _invalidate_dom_document(self) -> None:
         """drop the cached document tree and node index."""
