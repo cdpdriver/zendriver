@@ -1,8 +1,13 @@
+import ctypes
+import os
 import pathlib
+import sys
+import types
 
 import pytest
 
 import zendriver as zd
+from zendriver.core.config import is_root
 
 # The path is never executed, it only has to be set so that Config does not try to
 # autodetect a browser binary on machines that do not have one installed.
@@ -188,3 +193,36 @@ def test_screen_is_omitted_when_unset() -> None:
 def test_screen_rejects_invalid_values(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         zd.Screen(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("admin_result", "expected"),
+    [(1, True), (0, False)],
+)
+def test_is_root_win32_returns_bool(
+    monkeypatch: pytest.MonkeyPatch, admin_result: int, expected: bool
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    shell32 = types.SimpleNamespace(IsUserAnAdmin=lambda: admin_result)
+    monkeypatch.setattr(
+        ctypes, "windll", types.SimpleNamespace(shell32=shell32), raising=False
+    )
+
+    result = is_root()
+    assert result is expected
+    assert type(result) is bool
+
+
+@pytest.mark.parametrize(
+    ("uid", "expected"),
+    [(0, True), (1000, False)],
+)
+def test_is_root_posix_returns_bool(
+    monkeypatch: pytest.MonkeyPatch, uid: int, expected: bool
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "getuid", lambda: uid, raising=False)
+
+    result = is_root()
+    assert result is expected
+    assert type(result) is bool

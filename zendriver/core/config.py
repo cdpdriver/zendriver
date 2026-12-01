@@ -393,7 +393,7 @@ def is_root() -> bool:
     :rtype:
     """
     if sys.platform == "win32":
-        return ctypes.windll.shell32.IsUserAnAdmin() != 0
+        return bool(ctypes.windll.shell32.IsUserAnAdmin() != 0)
     else:
         return os.getuid() == 0
 
