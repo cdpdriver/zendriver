@@ -1,12 +1,15 @@
 import asyncio
 import gc
 import http.cookiejar
+import http.server
 import logging
 import pathlib
 import pickle
 import subprocess
 import sys
+import threading
 import weakref
+from collections.abc import Iterator
 
 import psutil
 import pytest
@@ -519,3 +522,75 @@ async def test_get_tab_matches_url_and_title(browser: zd.Browser) -> None:
     assert await browser.get_tab("groceries.html") is tab
     assert await browser.get_tab("grocery list") is tab
     assert await browser.get_tab("does-not-exist") is None
+
+
+@pytest.fixture
+def navigation_edge_case_url() -> Iterator[str]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/204":
+                self.send_response(204)
+                self.end_headers()
+                return
+            if self.path == "/download":
+                body = b"hello"
+                self.send_response(200)
+                self.send_header("Content-Disposition", "attachment; filename=test.txt")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = (
+                b"<html><head><title>Page</title></head><body><h1>OK</h1></body></html>"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+async def test_tab_close_with_autodiscover_targets_disabled(
+    create_browser: type[CreateBrowser], headless: bool
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = False
+    async with browser_context as browser:
+        assert browser.connection is not None
+        target_id = await browser.connection.send(
+            cdp.target.create_target("about:blank")
+        )
+        new_tab = await browser._get_tab(target_id)
+        open_tabs = len(browser.tabs)
+
+        await asyncio.wait_for(new_tab.close(), timeout=5)
+        assert len(browser.tabs) == open_tabs - 1
+        assert new_tab not in browser.tabs
+
+
+async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(
+    browser: zd.Browser, navigation_edge_case_url: str
+) -> None:
+    tab = await asyncio.wait_for(
+        browser.get(f"{navigation_edge_case_url}/page"), timeout=5
+    )
+    assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
+
+    # none of these commit a document, so TargetInfoChanged never fires for them
+    for path in ("/204", "/download", "/page#section"):
+        await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}{path}"),
+            timeout=5,
+        )
