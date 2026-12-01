@@ -2,6 +2,7 @@
 import builtins
 import itertools
 import json
+import keyword
 import logging
 import operator
 import os
@@ -118,13 +119,30 @@ def is_builtin(name: str) -> bool:
         return False
 
 
+def is_reserved(name: str) -> bool:
+    """Return True if ``name`` would shadow a builtin or is a Python keyword."""
+    return is_builtin(name) or keyword.iskeyword(name)
+
+
 def snake_case(name: str) -> str:
     """Convert a camel case name to snake case. If the name would shadow a
-    Python builtin, then append an underscore."""
+    Python builtin or is a Python keyword, then append an underscore."""
+    name = inflection.underscore(name)
+    if is_reserved(name):
+        name += "_"
+    return name
+
+
+def screaming_snake_case(name: str) -> str:
+    """Convert a CDP enum member to a Python enum member name.
+
+    Unlike :func:`snake_case`, keywords are not mangled: the result is upper
+    case, so it can never collide with a Python keyword.
+    """
     name = inflection.underscore(name)
     if is_builtin(name):
         name += "_"
-    return name
+    return name.upper()
 
 
 def ref_to_python(ref: str) -> str:
@@ -433,7 +451,7 @@ class CdpType:
         if doc:
             code += indent(doc, 4) + "\n"
         for enum_member in self.enum:
-            snake_name = snake_case(enum_member).upper()
+            snake_name = screaming_snake_case(enum_member)
             enum_code = f'{snake_name} = "{enum_member}"\n'
             code += indent(enum_code, 4)
         code += "\n" + indent(def_to_json, 4)
