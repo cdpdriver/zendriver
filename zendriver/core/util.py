@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import subprocess
+import threading
 import types
 import typing
+import weakref
 from asyncio import AbstractEventLoop
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Set, Union
@@ -362,6 +364,69 @@ def cdp_get_module(domain: Union[str, types.ModuleType]) -> Any:
     return domain_mod
 
 
+class _StderrCapture:
+    """Drains a child process's stderr pipe in the background so it cannot
+    block the browser, buffering initial startup output until discarded."""
+
+    def __init__(self, stream: typing.IO[bytes], limit: int = 2**16) -> None:
+        self._stream = stream
+        self._limit = limit
+        self._lock = threading.Lock()
+        self._chunks: list[bytes] = []
+        self._size = 0
+        self._discard = False
+        self._eof = threading.Event()
+        threading.Thread(target=self._drain, daemon=True).start()
+
+    def _drain(self) -> None:
+        try:
+            while True:
+                chunk = self._stream.read(8192)
+                if not chunk:
+                    break
+                with self._lock:
+                    discard = self._discard
+                    if not discard and self._size < self._limit:
+                        take = chunk[: self._limit - self._size]
+                        self._chunks.append(take)
+                        self._size += len(take)
+                if discard:
+                    try:
+                        if logger.isEnabledFor(logging.DEBUG):
+                            text = chunk.decode("utf-8", errors="replace").rstrip()
+                            if text:
+                                logger.debug("Browser stderr: %s", text)
+                    except Exception:
+                        pass
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._eof.set()
+            try:
+                self._stream.close()
+            except OSError:
+                pass
+
+    def discard(self) -> None:
+        with self._lock:
+            self._discard = True
+            self._chunks.clear()
+
+    async def read(self, limit: int = 2**16, timeout: float = 0.25) -> str:
+        with self._lock:
+            need_wait = not self._eof.is_set() and self._size < limit
+        if need_wait:
+            await asyncio.to_thread(self._eof.wait, timeout)
+        with self._lock:
+            data = b"".join(self._chunks)[:limit]
+        return data.decode("utf-8", errors="replace")
+
+
+_process_stderr: weakref.WeakKeyDictionary[subprocess.Popen[bytes], _StderrCapture] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def _start_process(
     exe: str | Path, params: List[str], is_posix: bool
 ) -> subprocess.Popen[bytes]:
@@ -374,29 +439,30 @@ def _start_process(
 
     :return: An instance of `subprocess.Popen`.
     """
-    return subprocess.Popen(
+    process = subprocess.Popen(
         [str(exe)] + params,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        bufsize=0,
         close_fds=is_posix,
     )
+    if process.stderr is not None:
+        _process_stderr[process] = _StderrCapture(process.stderr)
+    return process
+
+
+def _discard_process_stderr(process: subprocess.Popen[bytes]) -> None:
+    capture = _process_stderr.pop(process, None)
+    if capture is not None:
+        capture.discard()
 
 
 async def _read_process_stderr(process: subprocess.Popen[bytes], n: int = 2**16) -> str:
     """
-    Read the given number of bytes from the stderr of the given process.
-
-    Read bytes are automatically decoded to utf-8.
+    Read up to ``n`` bytes captured from the stderr of the given process.
     """
-
-    async def read_stderr() -> bytes:
-        if process.stderr is None:
-            raise ValueError("Process has no stderr")
-        return await asyncio.to_thread(process.stderr.read, n)
-
-    try:
-        return (await asyncio.wait_for(read_stderr(), 0.25)).decode("utf-8")
-    except asyncio.TimeoutError:
-        logger.debug("Timeout reading process stderr")
+    capture = _process_stderr.get(process)
+    if capture is None:
         return ""
+    return await capture.read(limit=n)

@@ -4,6 +4,7 @@ import http.cookiejar
 import pathlib
 import pickle
 import subprocess
+import sys
 import weakref
 
 import psutil
@@ -15,6 +16,7 @@ import zendriver as zd
 from tests.conftest import CreateBrowser
 from tests.sample_data import sample_file
 from zendriver import cdp
+from zendriver.core import util
 from zendriver.core.connection import ProtocolException
 
 # these tests exercise the browser lifecycle (e.g. stopping it)
@@ -22,21 +24,102 @@ pytestmark = pytest.mark.fresh_browser
 
 
 async def test_connection_error_raises_exception_and_logs_stderr(
-    create_browser: type[CreateBrowser],
-    mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    mocker.patch(
-        "zendriver.core.browser.Browser.test_connection",
-        return_value=False,
+    config = zd.Config(
+        browser_executable_path=sys.executable,
+        browser_connection_max_tries=1,
+        browser_connection_timeout=0.05,
     )
     with caplog.at_level("INFO"):
-        with pytest.raises(Exception):
-            async with create_browser(
-                browser_connection_max_tries=1, browser_connection_timeout=0.1
-            ) as _:
-                pass
-    assert "Browser stderr" in caplog.text
+        with pytest.raises(Exception, match="Failed to connect to browser"):
+            await zd.start(config)
+    assert "Browser stderr:" in caplog.text
+    assert "No output from browser" not in caplog.text
+    assert "unknown option" in caplog.text
+
+
+async def test_start_process_does_not_deadlock_on_large_stdio_output() -> None:
+    script = (
+        "import sys; "
+        "chunk = 'x' * (1024 * 1024); "
+        "sys.stdout.write(chunk); sys.stdout.flush(); "
+        "sys.stderr.write(chunk); sys.stderr.flush()"
+    )
+    process = util._start_process(
+        sys.executable, ["-c", script], is_posix=sys.platform != "win32"
+    )
+    try:
+        returncode = await asyncio.to_thread(process.wait, 5)
+        captured = ""
+        for _ in range(20):
+            captured = await util._read_process_stderr(process)
+            if len(captured) == 2**16:
+                break
+            await asyncio.sleep(0.05)
+        util._discard_process_stderr(process)
+        after_discard = await util._read_process_stderr(process)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            await asyncio.to_thread(process.wait)
+
+    assert returncode == 0
+    assert len(captured) == 2**16
+    assert after_discard == ""
+
+
+async def test_read_process_stderr_returns_output_from_running_process() -> None:
+    script = (
+        "import sys, time; "
+        "sys.stderr.write('fatal startup error\\n'); "
+        "sys.stderr.flush(); "
+        "time.sleep(30)"
+    )
+    process = util._start_process(
+        sys.executable, ["-c", script], is_posix=sys.platform != "win32"
+    )
+    try:
+        for _ in range(50):
+            stderr = await util._read_process_stderr(process)
+            if stderr:
+                break
+            await asyncio.sleep(0.05)
+        assert process.poll() is None
+        assert "fatal startup error" in stderr
+    finally:
+        process.kill()
+        await asyncio.to_thread(process.wait)
+        util._discard_process_stderr(process)
+
+
+async def test_discarded_process_stderr_is_logged_at_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    script = (
+        "import sys, time; "
+        "time.sleep(0.15); "
+        "sys.stderr.write('runtime warning\\n'); "
+        "sys.stderr.flush()"
+    )
+    with caplog.at_level("DEBUG", logger="zendriver.core.util"):
+        process = util._start_process(
+            sys.executable, ["-c", script], is_posix=sys.platform != "win32"
+        )
+        util._discard_process_stderr(process)
+        try:
+            returncode = await asyncio.to_thread(process.wait, 5)
+            for _ in range(20):
+                if "runtime warning" in caplog.text:
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                await asyncio.to_thread(process.wait)
+
+    assert returncode == 0
+    assert "Browser stderr: runtime warning" in caplog.text
 
 
 async def test_get_content_gets_html_content(browser: zd.Browser) -> None:

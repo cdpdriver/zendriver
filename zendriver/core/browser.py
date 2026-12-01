@@ -625,6 +625,9 @@ class Browser:
                 )
             )
 
+        if self._process is not None:
+            util._discard_process_stderr(self._process)
+
         self.connection = Connection(self.info.webSocketDebuggerUrl, _owner=self)
 
         if self.config.autodiscover_targets:
@@ -942,6 +945,7 @@ class Browser:
                 # the process was not found while trying to terminate or kill it
                 pass
 
+            util._discard_process_stderr(self._process)
             self._process = None
             self._process_pid = None
 
