@@ -165,12 +165,12 @@ class TargetFilter(list):
     (i.e. include everything but ``browser`` and ``tab``).
     """
 
-    def to_json(self) -> typing.List[FilterEntry]:
-        return self
+    def to_json(self) -> typing.List[T_JSON_DICT]:
+        return [i.to_json() for i in self]
 
     @classmethod
-    def from_json(cls, json: typing.List[FilterEntry]) -> TargetFilter:
-        return cls(json)
+    def from_json(cls, json: typing.List[T_JSON_DICT]) -> TargetFilter:
+        return cls([FilterEntry.from_json(i) for i in json])
 
     def __repr__(self):
         return "TargetFilter({})".format(super().__repr__())
