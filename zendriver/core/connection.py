@@ -77,28 +77,94 @@ class SettingClassVarNotAllowedException(PermissionError):
     pass
 
 
-class Transaction(asyncio.Future[T], Generic[T]):
-    def __init__(self, cdp_obj: Generator[dict[str, Any], dict[str, Any], T]):
-        """
-        :param cdp_obj:
-        """
-        super().__init__()
-        self.__cdp_obj__ = cdp_obj
-        self.connection: Connection | None = None
-        self.id: int | None = None
-        self.session_id: str | None = None
+class CDPCommand(Generic[T]):
+    """Represents a serialized CDP command independent of an asyncio Future."""
 
-        self.method, *params = next(self.__cdp_obj__).values()
-        if params:
-            params = params.pop()
-        self.params = params
+    def __init__(
+        self,
+        cdp_obj: Generator[dict[str, Any], dict[str, Any], T],
+        *,
+        id: int | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        self.__cdp_obj__ = cdp_obj
+        self.id: int | None = id
+        self.session_id: str | None = session_id
+
+        cmd_dict = next(self.__cdp_obj__)
+        self.method: str = cmd_dict["method"]
+        self.params: Any = cmd_dict.get("params", [])
 
     @property
     def message(self) -> str:
-        message = {"method": self.method, "params": self.params, "id": self.id}
+        message: dict[str, Any] = {
+            "method": self.method,
+            "params": self.params,
+            "id": self.id,
+        }
         if self.session_id is not None:
             message["sessionId"] = self.session_id
         return json.dumps(message)
+
+
+class Transaction(asyncio.Future[T], Generic[T]):
+    def __init__(
+        self,
+        cdp_obj: Generator[dict[str, Any], dict[str, Any], T],
+        *,
+        loop: asyncio.AbstractEventLoop | None = None,
+    ) -> None:
+        """
+        :param cdp_obj:
+        :param loop:
+        """
+        super().__init__(loop=loop)
+        self._command: CDPCommand[T] = CDPCommand(cdp_obj)
+        self.connection: Connection | None = None
+
+    @property
+    def __cdp_obj__(self) -> Generator[dict[str, Any], dict[str, Any], T]:
+        return self._command.__cdp_obj__
+
+    @__cdp_obj__.setter
+    def __cdp_obj__(self, value: Generator[dict[str, Any], dict[str, Any], T]) -> None:
+        self._command.__cdp_obj__ = value
+
+    @property
+    def id(self) -> int | None:
+        return self._command.id
+
+    @id.setter
+    def id(self, value: int | None) -> None:
+        self._command.id = value
+
+    @property
+    def session_id(self) -> str | None:
+        return self._command.session_id
+
+    @session_id.setter
+    def session_id(self, value: str | None) -> None:
+        self._command.session_id = value
+
+    @property
+    def method(self) -> str:
+        return self._command.method
+
+    @method.setter
+    def method(self, value: str) -> None:
+        self._command.method = value
+
+    @property
+    def params(self) -> Any:
+        return self._command.params
+
+    @params.setter
+    def params(self, value: Any) -> None:
+        self._command.params = value
+
+    @property
+    def message(self) -> str:
+        return self._command.message
 
     @property
     def has_exception(self) -> bool:
@@ -665,10 +731,10 @@ class Connection(metaclass=CantTouchThis):
         if not _is_update:
             domain_name, _, action = tx.method.partition(".")
             if action == "enable":
-                self._update_manual_domain(domain_name, action)
+                self._update_manual_domain(domain_name, "enable")
             await self._register_handlers()
             if action == "disable":
-                self._update_manual_domain(domain_name, action)
+                self._update_manual_domain(domain_name, "disable")
         if self.websocket is None:
             raise ProtocolException("target session was detached")
         tx.session_id = self.session_id
@@ -942,14 +1008,18 @@ class Connection(metaclass=CantTouchThis):
         return message
 
     async def _send_without_response(
-        self, cdp_obj: Any, session_id: str | None
+        self,
+        cdp_obj: Generator[dict[str, Any], dict[str, Any], Any],
+        session_id: str | None,
     ) -> None:
         if self.websocket is None:
             raise ProtocolException("connection was closed")
-        tx = Transaction(cdp_obj)
-        tx.id = self._next_message_id()
-        tx.session_id = session_id
-        await self.websocket.send(tx.message)
+        command = CDPCommand(
+            cdp_obj,
+            id=self._next_message_id(),
+            session_id=session_id,
+        )
+        await self.websocket.send(command.message)
 
     async def _send_oneshot(self, cdp_obj: Any) -> Any:
         if self.websocket is None:

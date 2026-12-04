@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Decoupled CDP message serialization from `asyncio.Future` into `CDPCommand` so command formatting and `Connection._send_without_response()` no longer require a running event loop @MeowLuckly
+
 ### Removed
 
 ## [0.18.0] - 2026-11-20
