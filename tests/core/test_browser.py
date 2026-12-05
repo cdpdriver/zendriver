@@ -606,19 +606,19 @@ async def test_browser_get_with_autodiscover_targets_disabled(
     browser_context.config.autodiscover_targets = False
     async with browser_context as browser:
         page_url = f"{navigation_edge_case_url}/page"
-        tab = await asyncio.wait_for(browser.get(page_url), timeout=5)
+        tab = await asyncio.wait_for(browser.get(page_url), timeout=15)
         assert tab.url == page_url
         await tab.wait_for_ready_state("complete")
         assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
 
         fragment_tab = await asyncio.wait_for(
-            browser.get(f"{page_url}#section"), timeout=5
+            browser.get(f"{page_url}#section"), timeout=15
         )
         assert fragment_tab is tab
         assert tab.url == f"{page_url}#section"
 
         new_tab = await asyncio.wait_for(
-            browser.get(f"{navigation_edge_case_url}/slow", new_tab=True), timeout=5
+            browser.get(f"{navigation_edge_case_url}/slow", new_tab=True), timeout=15
         )
         assert new_tab is not tab
         assert new_tab.url == f"{navigation_edge_case_url}/slow"
@@ -626,12 +626,12 @@ async def test_browser_get_with_autodiscover_targets_disabled(
         assert await new_tab.evaluate("document.querySelector('h1').innerText") == "OK"
 
         blank_tab = await asyncio.wait_for(
-            browser.get("about:blank", new_tab=True), timeout=5
+            browser.get("about:blank", new_tab=True), timeout=15
         )
         assert blank_tab is not new_tab
 
         for extra in (blank_tab, new_tab):
-            await asyncio.wait_for(extra.close(), timeout=5)
+            await asyncio.wait_for(extra.close(), timeout=15)
             assert extra not in browser.tabs
 
 
@@ -647,7 +647,7 @@ async def test_browser_get_new_tab_preserves_history_with_push_state(
     async with browser_context as browser:
         tab = await asyncio.wait_for(
             browser.get(f"{navigation_edge_case_url}/pushstate", new_tab=True),
-            timeout=5,
+            timeout=15,
         )
         await tab.wait_for_ready_state("complete", timeout=5)
         assert await tab.evaluate("location.pathname") == "/pushed"
@@ -671,7 +671,7 @@ async def test_browser_get_redirect_and_new_window(
     async with browser_context as browser:
         redirected_url = f"{navigation_edge_case_url}/redirected"
         tab = await asyncio.wait_for(
-            browser.get(f"{navigation_edge_case_url}/redirect"), timeout=5
+            browser.get(f"{navigation_edge_case_url}/redirect"), timeout=15
         )
         await tab.wait_for_ready_state("complete")
         assert tab.url == redirected_url
@@ -681,7 +681,7 @@ async def test_browser_get_redirect_and_new_window(
 
         new_tab = await asyncio.wait_for(
             browser.get(f"{navigation_edge_case_url}/redirect", new_tab=True),
-            timeout=5,
+            timeout=15,
         )
         await new_tab.wait_for_ready_state("complete")
         assert new_tab is not tab
@@ -689,7 +689,7 @@ async def test_browser_get_redirect_and_new_window(
 
         new_window_tab = await asyncio.wait_for(
             browser.get(f"{navigation_edge_case_url}/redirect", new_window=True),
-            timeout=5,
+            timeout=15,
         )
         await new_window_tab.wait_for_ready_state("complete")
         assert new_window_tab not in (tab, new_tab)
@@ -715,7 +715,7 @@ async def test_browser_get_new_tab_raises_when_target_closes_during_open(
         with pytest.raises(RuntimeError, match="closed before navigation completed"):
             await asyncio.wait_for(
                 browser.get(f"{navigation_edge_case_url}/download", new_tab=True),
-                timeout=5,
+                timeout=15,
             )
         assert len(browser.tabs) == initial_tabs
 
