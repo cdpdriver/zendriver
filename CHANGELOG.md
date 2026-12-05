@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix `mypy` `no-any-return` error on Windows in `zendriver.core.config.is_root()` @I1Kuz
+
 ### Added
 
 ### Changed
