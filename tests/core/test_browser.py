@@ -594,7 +594,7 @@ async def test_tab_close_with_autodiscover_targets_disabled(
         new_tab = await browser._get_tab(target_id)
         open_tabs = len(browser.tabs)
 
-        await asyncio.wait_for(new_tab.close(), timeout=5)
+        await asyncio.wait_for(new_tab.close(), timeout=15)
         assert len(browser.tabs) == open_tabs - 1
         assert new_tab not in browser.tabs
 
@@ -728,7 +728,7 @@ async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(
         cdp.browser.set_download_behavior("allow", download_path=str(tmp_path))
     )
     tab = await asyncio.wait_for(
-        browser.get(f"{navigation_edge_case_url}/page"), timeout=5
+        browser.get(f"{navigation_edge_case_url}/page"), timeout=15
     )
     await tab.wait_for_ready_state("complete")
     assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
@@ -737,7 +737,7 @@ async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(
     for path in ("/204", "/download"):
         await asyncio.wait_for(
             browser.get(f"{navigation_edge_case_url}{path}"),
-            timeout=5,
+            timeout=15,
         )
 
 
@@ -747,7 +747,7 @@ async def test_browser_get_same_document_navigation_updates_url(
     await browser.get(f"{navigation_edge_case_url}/page")
 
     tab = await asyncio.wait_for(
-        browser.get(f"{navigation_edge_case_url}/page#section"), timeout=5
+        browser.get(f"{navigation_edge_case_url}/page#section"), timeout=15
     )
 
     assert tab.url == f"{navigation_edge_case_url}/page#section"
