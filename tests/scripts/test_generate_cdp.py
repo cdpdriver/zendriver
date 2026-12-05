@@ -77,7 +77,7 @@ def test_properties_named_after_keywords_generate_valid_code() -> None:
         "ServiceWorker",
     )
 
-    code = type_.generate_code()
+    code = type_.generate_code({f"ServiceWorker.{type_.id}": type_})
 
     # Raises SyntaxError before the fix, on `or:` and `if self.not is not None`.
     ast.parse(code)
