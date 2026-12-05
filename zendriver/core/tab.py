@@ -58,6 +58,9 @@ _DOM_INVALIDATION_EVENTS = (
     cdp.dom.ShadowRootPushed,
 )
 
+#: how long :meth:`Tab.close` waits for the target to be gone, in seconds
+CLOSE_TIMEOUT = 10
+
 MOUSE_BUTTON_FLAGS = {
     "none": 0,
     "left": 1,
@@ -1159,6 +1162,16 @@ class Tab(Connection):
             # TODO Why not remote_object.deep_serialized_value.value?
             return remote_object, exception_details
 
+    async def _wait_until_target_closed(self, target_id: cdp.target.TargetID) -> None:
+        """Wait until the browser no longer lists the given target."""
+        if not self.browser or not self.browser.connection:
+            return
+        while True:
+            targets = await self.browser.connection.send(cdp.target.get_targets())
+            if all(target.target_id != target_id for target in targets):
+                return
+            await asyncio.sleep(0.05)
+
     async def close(self) -> None:
         """
         close the current target (ie: tab,window,page)
@@ -1171,6 +1184,10 @@ class Tab(Connection):
         if not self.browser or not self.browser.connection:
             raise RuntimeError("Browser not yet started. use await browser.start()")
 
+        target_id = self.target.target_id if self.target else None
+        if target_id is None:
+            raise RuntimeError("Tab has no target to close")
+
         future = asyncio.get_running_loop().create_future()
         event_type = cdp.target.TargetDestroyed
 
@@ -1178,20 +1195,35 @@ class Tab(Connection):
             if future.done():
                 return
 
-            if self.target and event.target_id == self.target.target_id:
+            if event.target_id == target_id:
                 future.set_result(event)
 
-        self.browser.connection.add_handler(event_type, close_handler)
+        # Target.targetDestroyed is only sent while target autodiscovery is enabled,
+        # so without it the target list is polled instead of waiting for an event
+        # that never arrives
+        autodiscover = bool(
+            self.browser.config and self.browser.config.autodiscover_targets
+        )
+        if autodiscover:
+            self.browser.connection.add_handler(event_type, close_handler)
         try:
-            if self.target and self.target.target_id:
-                # sent through the browser session, since this tab's own session
-                # may be detached before chrome responds to the command
-                await self.browser.connection.send(
-                    cdp.target.close_target(target_id=self.target.target_id)
+            # sent through the browser session, since this tab's own session
+            # may be detached before chrome responds to the command
+            await self.browser.connection.send(
+                cdp.target.close_target(target_id=target_id)
+            )
+            if autodiscover:
+                await asyncio.wait_for(future, CLOSE_TIMEOUT)
+            else:
+                await asyncio.wait_for(
+                    self._wait_until_target_closed(target_id), CLOSE_TIMEOUT
                 )
-            await asyncio.wait_for(future, 10)
+                # Target.targetDestroyed is what normally drops the tab from the
+                # browser's target list, so refresh it here instead
+                await self.browser.update_targets()
         finally:
-            self.browser.connection.remove_handlers(event_type, close_handler)
+            if autodiscover:
+                self.browser.connection.remove_handlers(event_type, close_handler)
 
     async def get_window(self) -> Tuple[cdp.browser.WindowID, cdp.browser.Bounds]:
         """

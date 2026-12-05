@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `mypy` `no-any-return` error on Windows in `zendriver.core.config.is_root()` @I1Kuz
 - Fix `cdp.target.TargetFilter` raising `TypeError: Object of type FilterEntry is not JSON serializable` when passed to `Target` commands, and `cdp.dom_snapshot.ArrayOfStrings.from_json` returning plain integers instead of `StringIndex` items @I1Kuz
 - Fix browser processes hanging when their `stdout` or `stderr` output fills the OS pipe buffer: `stdin` and `stdout` now use `DEVNULL`, and `stderr` is drained in the background while still capturing startup errors and logging later output at `DEBUG` level @I1Kuz
+- Fix `Browser.get()` hanging for 10 seconds until `TimeoutError` when navigating an open tab to a download, HTTP 204 or other aborted URL, where Chrome does not emit `Target.targetInfoChanged`. `Browser.get()` with `new_tab=True` or `new_window=True` still times out in these cases @I1Kuz
+- Fix `Tab.close()` hanging for 10 seconds until `TimeoutError` when `autodiscover_targets=False`, where Chrome does not emit `Target.targetDestroyed`, and leaving the closed tab in `Browser.tabs` @I1Kuz
 
 ### Added
 
