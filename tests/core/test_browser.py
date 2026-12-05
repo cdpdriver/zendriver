@@ -590,6 +590,7 @@ async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(
     tab = await asyncio.wait_for(
         browser.get(f"{navigation_edge_case_url}/page"), timeout=5
     )
+    await tab.wait_for_ready_state("complete")
     assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
 
     # neither of these commits a document, so TargetInfoChanged never fires for them

@@ -95,6 +95,7 @@ async def test_select(browser: zd.Browser) -> None:
 
 async def test_query_selector_reuses_cached_document(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
 
     first = await tab.select("li[aria-label^='Apples']")
     document = tab._dom_doc
@@ -828,6 +829,7 @@ async def test_set_download_path_creates_directory(
 
 async def test_is_scrolled_to_bottom(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate("document.body.style.height = '5000px'")
 
     assert not await tab.is_scrolled_to_bottom()
