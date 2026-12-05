@@ -1186,7 +1186,7 @@ class Tab(Connection):
 
         target_id = self.target.target_id if self.target else None
         if target_id is None:
-            return
+            raise RuntimeError("Tab has no target to close")
 
         future = asyncio.get_running_loop().create_future()
         event_type = cdp.target.TargetDestroyed

@@ -581,16 +581,32 @@ async def test_tab_close_with_autodiscover_targets_disabled(
 
 
 async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(
-    browser: zd.Browser, navigation_edge_case_url: str
+    browser: zd.Browser, navigation_edge_case_url: str, tmp_path: pathlib.Path
 ) -> None:
+    assert browser.connection is not None
+    await browser.connection.send(
+        cdp.browser.set_download_behavior("allow", download_path=str(tmp_path))
+    )
     tab = await asyncio.wait_for(
         browser.get(f"{navigation_edge_case_url}/page"), timeout=5
     )
     assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
 
-    # none of these commit a document, so TargetInfoChanged never fires for them
-    for path in ("/204", "/download", "/page#section"):
+    # neither of these commits a document, so TargetInfoChanged never fires for them
+    for path in ("/204", "/download"):
         await asyncio.wait_for(
             browser.get(f"{navigation_edge_case_url}{path}"),
             timeout=5,
         )
+
+
+async def test_browser_get_same_document_navigation_updates_url(
+    browser: zd.Browser, navigation_edge_case_url: str
+) -> None:
+    await browser.get(f"{navigation_edge_case_url}/page")
+
+    tab = await asyncio.wait_for(
+        browser.get(f"{navigation_edge_case_url}/page#section"), timeout=5
+    )
+
+    assert tab.url == f"{navigation_edge_case_url}/page#section"

@@ -478,12 +478,12 @@ class Browser:
                 if connection.target_id is None:
                     raise RuntimeError("Tab has no target to wait for navigation on")
                 # use the tab to navigate to new url
-                _, loader_id, error_text, is_download = await connection.send(
+                _, _, error_text, is_download = await connection.send(
                     cdp.page.navigate(url)
                 )
-                # Downloads, aborted navigations (e.g. HTTP 204), and same-document
-                # navigations commit no new document, so TargetInfoChanged never fires.
-                if is_download or error_text == "net::ERR_ABORTED" or loader_id is None:
+                # Downloads and aborted navigations (e.g. HTTP 204) commit no new
+                # document, so TargetInfoChanged never fires.
+                if is_download or error_text == "net::ERR_ABORTED":
                     return connection
 
             await asyncio.wait_for(wait_for_navigation(connection.target_id), 10)
