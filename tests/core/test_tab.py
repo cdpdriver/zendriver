@@ -93,6 +93,106 @@ async def test_select(browser: zd.Browser) -> None:
     assert result.text == "Apples"
 
 
+async def test_query_selector_reuses_cached_document(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+
+    first = await tab.select("li[aria-label^='Apples']")
+    document = tab._dom_doc
+
+    assert first is not None
+    assert document is not None
+
+    second = await tab.select("#download_file")
+
+    assert second is not None
+    assert tab._dom_doc is document
+
+
+async def test_query_selector_refreshes_cached_document_when_dom_changes(
+    browser: zd.Browser,
+) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    assert await tab.select("li") is not None
+
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<div id=fresh>fresh</div>')"
+    )
+    fresh = await tab.select("#fresh")
+
+    assert fresh is not None
+    assert fresh.text_all == "fresh"
+
+
+async def test_navigation_invalidates_cached_document(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    assert await tab.select("li") is not None
+    assert tab._dom_doc is not None
+
+    await tab.get(sample_file("groceries.html"))
+
+    assert tab._dom_doc is None
+
+
+async def test_query_selector_sees_mutations_to_existing_elements(
+    browser: zd.Browser,
+) -> None:
+    tab = await browser.get(
+        "data:text/html,<div id='target' data-state='initial'>alpha</div>"
+        "<ul id='list'><li>one</li></ul>"
+    )
+
+    target = await tab.select("#target")
+    assert target is not None
+    assert target.text == "alpha"
+    assert target.attrs.get("data-state") == "initial"
+
+    await tab.evaluate("document.getElementById('target').textContent = 'changed'")
+    target = await tab.select("#target")
+    assert target is not None
+    assert target.text == "changed"
+
+    await tab.evaluate(
+        "document.getElementById('target').setAttribute('data-state', 'updated')"
+    )
+    target = await tab.select("#target")
+    assert target is not None
+    assert target.attrs.get("data-state") == "updated"
+
+    await tab.evaluate(
+        "document.getElementById('target').removeAttribute('data-state')"
+    )
+    target = await tab.select("#target")
+    assert target is not None
+    assert "data-state" not in target.attrs
+
+    listing = await tab.select("#list")
+    assert listing is not None
+    assert len(listing.children) == 1
+
+    await tab.evaluate(
+        "const li = document.createElement('li'); li.textContent = 'two';"
+        "document.getElementById('list').appendChild(li);"
+    )
+    listing = await tab.select("#list")
+    assert listing is not None
+    assert [child.text for child in listing.children] == ["one", "two"]
+
+    await tab.evaluate(
+        "document.getElementById('list').removeChild("
+        "document.getElementById('list').lastElementChild)"
+    )
+    listing = await tab.select("#list")
+    assert listing is not None
+    assert [child.text for child in listing.children] == ["one"]
+
+    # remove_handlers() must not drop the internal DOM invalidation handler
+    tab.remove_handlers()
+    await tab.evaluate("document.getElementById('target').textContent = 'after-clear'")
+    target = await tab.select("#target")
+    assert target is not None
+    assert target.text == "after-clear"
+
+
 async def test_query_selector_all_include_frames_queries_nested_iframe_documents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
