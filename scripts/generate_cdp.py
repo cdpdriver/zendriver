@@ -316,6 +316,7 @@ class CdpType:
     items: typing.Optional[CdpItems]
     enum: typing.List[str]
     properties: typing.List[CdpProperty]
+    domain: str
 
     @classmethod
     def from_json(cls, type_: dict[str, typing.Any], domain: str) -> "CdpType":
@@ -327,9 +328,28 @@ class CdpType:
             CdpItems.from_json(type_["items"]) if "items" in type_ else None,
             type_.get("enum", []),
             [CdpProperty.from_json(p, domain) for p in type_.get("properties", list())],
+            domain,
         )
 
-    def generate_code(self) -> str:
+    def json_type(self, types: dict[str, "CdpType"]) -> str:
+        if self.enum:
+            return "str"
+        if self.properties:
+            return "T_JSON_DICT"
+        if self.items:
+            if self.items.ref:
+                ref = (
+                    self.items.ref
+                    if "." in self.items.ref
+                    else f"{self.domain}.{self.items.ref}"
+                )
+                item_type = types[ref].json_type(types)
+            else:
+                item_type = CdpPrimitiveType.get_annotation(self.items.type)
+            return f"typing.List[{item_type}]"
+        return CdpPrimitiveType.get_annotation(self.type)
+
+    def generate_code(self, types: dict[str, "CdpType"]) -> str:
         """Generate Python code for this type."""
         logger.debug("Generating type %s: %s", self.id, self.type)
         if self.enum:
@@ -337,21 +357,25 @@ class CdpType:
         elif self.properties:
             return self.generate_class_code()
         else:
-            return self.generate_primitive_code()
+            return self.generate_primitive_code(types)
 
-    def generate_primitive_code(self) -> str:
+    def generate_primitive_code(self, types: dict[str, "CdpType"]) -> str:
         """Generate code for a primitive type."""
+        json_type = self.json_type(types)
         if self.items:
-            if self.items.ref:
-                nested_type = ref_to_python(self.items.ref)
-            else:
-                nested_type = CdpPrimitiveType.get_annotation(self.items.type)
-            py_type = f"typing.List[{nested_type}]"
             superclass = "list"
+            if self.items.ref:
+                nested_type = ref_to_python_domain(self.items.ref, self.domain)
+                to_json_body = "[i.to_json() for i in self]"
+                from_json_body = f"cls([{nested_type}.from_json(i) for i in json])"
+            else:
+                to_json_body = "self"
+                from_json_body = "cls(json)"
         else:
             # A primitive type cannot have a ref, so there is no branch here.
-            py_type = CdpPrimitiveType.get_annotation(self.type)
-            superclass = py_type
+            superclass = json_type
+            to_json_body = "self"
+            from_json_body = "cls(json)"
 
         code = f"class {self.id}({superclass}):\n"
         doc = docstring(self.description)
@@ -360,16 +384,16 @@ class CdpType:
 
         def_to_json = dedent(
             f"""\
-            def to_json(self) -> {py_type}:
-                return self"""
+            def to_json(self) -> {json_type}:
+                return {to_json_body}"""
         )
         code += indent(def_to_json, 4)
 
         def_from_json = dedent(
             f"""\
             @classmethod
-            def from_json(cls, json: {py_type}) -> {self.id}:
-                return cls(json)"""
+            def from_json(cls, json: {json_type}) -> {self.id}:
+                return {from_json_body}"""
         )
         code += "\n\n" + indent(def_from_json, 4)
 
@@ -849,7 +873,7 @@ class CdpDomain:
             [CdpEvent.from_json(event, domain_name) for event in events],
         )
 
-    def generate_code(self) -> str:
+    def generate_code(self, types: dict[str, CdpType]) -> str:
         """Generate the Python module code for a given CDP domain."""
         exp = " (experimental)" if self.experimental else ""
         code = MODULE_HEADER.format(self.domain, exp)
@@ -858,14 +882,12 @@ class CdpDomain:
             code += import_code
             code += "\n\n"
         code += "\n"
-        item_iter: typing.Iterator[typing.Union[CdpEvent, CdpCommand, CdpType]] = (
-            itertools.chain(
-                iter(self.types),
-                iter(self.commands),
-                iter(self.events),
-            )
-        )
-        code += "\n\n\n".join(item.generate_code() for item in item_iter)
+        blocks = [
+            *(t.generate_code(types) for t in self.types),
+            *(c.generate_code() for c in self.commands),
+            *(e.generate_code() for e in self.events),
+        ]
+        code += "\n\n\n".join(blocks)
         code += "\n"
         return code
 
@@ -1010,11 +1032,14 @@ def main() -> None:
             domains.extend(parse(json_path, output_path))
         domains.sort(key=operator.attrgetter("domain"))
         fix_protocol_spec(domains)
+        all_types = {
+            f"{domain.domain}.{t.id}": t for domain in domains for t in domain.types
+        }
         for domain in domains:
             logger.info("Generating module: %s → %s.py", domain.domain, domain.module)
             module_path = output_path / f"{domain.module}.py"
             with module_path.open("w") as module_file:
-                module_file.write(domain.generate_code())
+                module_file.write(domain.generate_code(all_types))
 
         generate_init(output_path / "__init__.py", domains)
         (output_path / "README.md").write_text(GENERATED_PACKAGE_NOTICE)

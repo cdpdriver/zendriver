@@ -424,12 +424,12 @@ class ArrayOfStrings(list):
     Index of the string in the strings table.
     """
 
-    def to_json(self) -> typing.List[StringIndex]:
-        return self
+    def to_json(self) -> typing.List[int]:
+        return [i.to_json() for i in self]
 
     @classmethod
-    def from_json(cls, json: typing.List[StringIndex]) -> ArrayOfStrings:
-        return cls(json)
+    def from_json(cls, json: typing.List[int]) -> ArrayOfStrings:
+        return cls([StringIndex.from_json(i) for i in json])
 
     def __repr__(self):
         return "ArrayOfStrings({})".format(super().__repr__())
