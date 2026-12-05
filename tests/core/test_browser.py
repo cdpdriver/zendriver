@@ -8,6 +8,7 @@ import pickle
 import subprocess
 import sys
 import threading
+import time
 import weakref
 from collections.abc import Iterator
 
@@ -540,9 +541,27 @@ def navigation_edge_case_url() -> Iterator[str]:
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            body = (
-                b"<html><head><title>Page</title></head><body><h1>OK</h1></body></html>"
-            )
+            if self.path == "/redirect":
+                time.sleep(0.1)
+                self.send_response(302)
+                self.send_header("Location", "/redirected")
+                self.end_headers()
+                return
+            if self.path == "/slow":
+                time.sleep(0.25)
+            if self.path == "/pushstate":
+                body = (
+                    b"<html><head><title>PS</title>"
+                    b"<script>history.pushState({}, '', '/pushed');</script>"
+                    b"</head><body><h1>PS</h1></body></html>"
+                )
+            elif self.path == "/redirected":
+                body = (
+                    b"<html><head><title>Redirected</title></head>"
+                    b"<body><h1>Redirected</h1></body></html>"
+                )
+            else:
+                body = b"<html><head><title>Page</title></head><body><h1>OK</h1></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -578,6 +597,127 @@ async def test_tab_close_with_autodiscover_targets_disabled(
         await asyncio.wait_for(new_tab.close(), timeout=5)
         assert len(browser.tabs) == open_tabs - 1
         assert new_tab not in browser.tabs
+
+
+async def test_browser_get_with_autodiscover_targets_disabled(
+    create_browser: type[CreateBrowser], headless: bool, navigation_edge_case_url: str
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = False
+    async with browser_context as browser:
+        page_url = f"{navigation_edge_case_url}/page"
+        tab = await asyncio.wait_for(browser.get(page_url), timeout=5)
+        assert tab.url == page_url
+        await tab.wait_for_ready_state("complete")
+        assert await tab.evaluate("document.querySelector('h1').innerText") == "OK"
+
+        fragment_tab = await asyncio.wait_for(
+            browser.get(f"{page_url}#section"), timeout=5
+        )
+        assert fragment_tab is tab
+        assert tab.url == f"{page_url}#section"
+
+        new_tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/slow", new_tab=True), timeout=5
+        )
+        assert new_tab is not tab
+        assert new_tab.url == f"{navigation_edge_case_url}/slow"
+        await new_tab.wait_for_ready_state("complete")
+        assert await new_tab.evaluate("document.querySelector('h1').innerText") == "OK"
+
+        blank_tab = await asyncio.wait_for(
+            browser.get("about:blank", new_tab=True), timeout=5
+        )
+        assert blank_tab is not new_tab
+
+        for extra in (blank_tab, new_tab):
+            await asyncio.wait_for(extra.close(), timeout=5)
+            assert extra not in browser.tabs
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_new_tab_preserves_history_with_push_state(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/pushstate", new_tab=True),
+            timeout=5,
+        )
+        await tab.wait_for_ready_state("complete", timeout=5)
+        assert await tab.evaluate("location.pathname") == "/pushed"
+        current, entries = await tab.send(cdp.page.get_navigation_history())
+        assert [entry.url for entry in entries] == [
+            f"{navigation_edge_case_url}/pushstate",
+            f"{navigation_edge_case_url}/pushed",
+        ]
+        assert current == 1
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_redirect_and_new_window(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        redirected_url = f"{navigation_edge_case_url}/redirected"
+        tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/redirect"), timeout=5
+        )
+        await tab.wait_for_ready_state("complete")
+        assert tab.url == redirected_url
+        assert (
+            await tab.evaluate("document.querySelector('h1').innerText") == "Redirected"
+        )
+
+        new_tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/redirect", new_tab=True),
+            timeout=5,
+        )
+        await new_tab.wait_for_ready_state("complete")
+        assert new_tab is not tab
+        assert new_tab.url == redirected_url
+
+        new_window_tab = await asyncio.wait_for(
+            browser.get(f"{navigation_edge_case_url}/redirect", new_window=True),
+            timeout=5,
+        )
+        await new_window_tab.wait_for_ready_state("complete")
+        assert new_window_tab not in (tab, new_tab)
+        assert new_window_tab.url == redirected_url
+        tab_window_id, _ = await tab.get_window()
+        new_window_id, _ = await new_window_tab.get_window()
+        assert new_window_id != tab_window_id
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_new_tab_raises_when_target_closes_during_open(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        assert browser.connection is not None
+        await browser.connection.send(cdp.browser.set_download_behavior("deny"))
+        initial_tabs = len(browser.tabs)
+        with pytest.raises(RuntimeError, match="closed before navigation completed"):
+            await asyncio.wait_for(
+                browser.get(f"{navigation_edge_case_url}/download", new_tab=True),
+                timeout=5,
+            )
+        assert len(browser.tabs) == initial_tabs
 
 
 async def test_browser_get_does_not_hang_on_aborted_or_download_navigations(

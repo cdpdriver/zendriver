@@ -15,11 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `Browser.get()` hanging for 10 seconds until `TimeoutError` when navigating an open tab to a download, HTTP 204 or other aborted URL, where Chrome does not emit `Target.targetInfoChanged`. `Browser.get()` with `new_tab=True` or `new_window=True` still times out in these cases @I1Kuz
 - Fix `Tab.close()` hanging for 10 seconds until `TimeoutError` when `autodiscover_targets=False`, where Chrome does not emit `Target.targetDestroyed`, and leaving the closed tab in `Browser.tabs` @I1Kuz
 - Fix the CDP generator producing a module that fails to import when the protocol has a property named after a Python keyword, such as the `or` and `not` properties of `ServiceWorker.ServiceWorkerRouterCondition` @I1Kuz
+- Fix `Browser.get()` hanging for 10 seconds until `TimeoutError` when `autodiscover_targets=False`, for both open and new tabs and windows, and returning a tab whose `url` was not updated @I1Kuz
 
 ### Added
 
 ### Changed
 
+- `Browser.get()` with `new_tab=True` or `new_window=True` now raises `RuntimeError` as soon as the new tab closes before its navigation commits, for example when the URL is a download, instead of `asyncio.TimeoutError` after 10 seconds @I1Kuz
 - CSS queries (`Tab.query_selector`, `Tab.query_selector_all`) now reuse a cached document tree and node index instead of requesting the complete DOM via `DOM.getDocument` on every call. `query_selector` is roughly 30-40x faster and `query_selector_all` roughly 20x faster on repeated queries, with one extra `DOM.getDocument` per document or navigation.
 
 ### Removed
