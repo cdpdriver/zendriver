@@ -65,11 +65,20 @@ async def test_targets_of_frames_removed_by_navigation_are_dropped(
     tab = await browser.get(cross_site_iframe_url)
     old_frames = await get_frames(tab, 2)
 
+    old_target_ids = {frame.target_id for frame in old_frames}
     await tab.get(f"{cross_site_iframe_url}?navigated")
-    new_frames = await get_frames(tab, 2)
 
-    target_ids = {target.target_id for target in browser.targets}
-    assert not {frame.target_id for frame in old_frames} & target_ids
+    new_frames: list[zd.Tab] = []
+    target_ids: set[str | None] = set()
+    for _ in range(50):
+        new_frames = await tab.get_frames()
+        target_ids = {target.target_id for target in browser.targets}
+        if len(new_frames) >= 2 and not old_target_ids & target_ids:
+            break
+        await asyncio.sleep(0.1)
+
+    assert not old_target_ids & target_ids
+    assert len(new_frames) == 2
     assert {frame.target_id for frame in new_frames} <= target_ids
 
 
