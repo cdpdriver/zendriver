@@ -1,17 +1,16 @@
 import json
 
 from zendriver import cdp
-from zendriver.core.connection import Transaction
 
 
-async def test_set_auto_attach_serializes_target_filter() -> None:
+def test_set_auto_attach_serializes_target_filter() -> None:
     target_filter = cdp.target.TargetFilter(
         [
             cdp.target.FilterEntry(type_="worker", exclude=False),
             cdp.target.FilterEntry(exclude=True),
         ]
     )
-    tx = Transaction(
+    command = next(
         cdp.target.set_auto_attach(
             auto_attach=True,
             wait_for_debugger_on_start=True,
@@ -19,10 +18,8 @@ async def test_set_auto_attach_serializes_target_filter() -> None:
             filter_=target_filter,
         )
     )
-    tx.id = 1
 
-    assert json.loads(tx.message) == {
-        "id": 1,
+    assert json.loads(json.dumps(command)) == {
         "method": "Target.setAutoAttach",
         "params": {
             "autoAttach": True,

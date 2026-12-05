@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix `mypy` `no-any-return` error on Windows in `zendriver.core.config.is_root()` @I1Kuz
-- Fix `cdp.target.TargetFilter` raising `TypeError: Object of type FilterEntry is not JSON serializable` when passed to `Target` commands @I1Kuz
+- Fix `cdp.target.TargetFilter` raising `TypeError: Object of type FilterEntry is not JSON serializable` when passed to `Target` commands, and `cdp.dom_snapshot.ArrayOfStrings.from_json` returning plain integers instead of `StringIndex` items @I1Kuz
 
 ### Added
 
