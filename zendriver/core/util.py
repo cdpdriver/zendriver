@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import subprocess
+import threading
 import types
 import typing
 from asyncio import AbstractEventLoop
@@ -362,6 +363,75 @@ def cdp_get_module(domain: Union[str, types.ModuleType]) -> Any:
     return domain_mod
 
 
+class _ProcessStderr:
+    """
+    Reads the stderr pipe of a process in the background, so that the process never
+    blocks on a full pipe. Until buffering is stopped, the last ``limit`` bytes are kept
+    to diagnose startup failures. Afterwards, each line is logged at DEBUG level.
+    """
+
+    def __init__(
+        self,
+        stream: typing.IO[bytes],
+        output_logger: logging.Logger,
+        limit: int = 2**16,
+    ) -> None:
+        self._stream = stream
+        self._logger = output_logger
+        self._limit = limit
+        self._lock = threading.Lock()
+        self._buffer = bytearray()
+        self._buffering = True
+        self._eof = threading.Event()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        pending = b""
+        try:
+            while chunk := self._stream.read(8192):
+                with self._lock:
+                    if self._buffering:
+                        self._buffer += chunk
+                        del self._buffer[: -self._limit]
+                        continue
+                pending = self._log_lines(pending + chunk)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._log_line(pending)
+            self._eof.set()
+            try:
+                self._stream.close()
+            except OSError:
+                pass
+
+    def _log_lines(self, data: bytes) -> bytes:
+        if not self._logger.isEnabledFor(logging.DEBUG):
+            return b""
+        *lines, pending = data.split(b"\n")
+        for line in lines:
+            self._log_line(line)
+        if len(pending) > self._limit:
+            self._log_line(pending)
+            return b""
+        return pending
+
+    def _log_line(self, line: bytes) -> None:
+        text = line.decode("utf-8", errors="replace").rstrip()
+        if text:
+            self._logger.debug("Browser stderr: %s", text)
+
+    def stop_buffering(self) -> None:
+        with self._lock:
+            self._buffering = False
+            self._buffer.clear()
+
+    async def get_text(self, timeout: float = 0.25) -> str:
+        await asyncio.to_thread(self._eof.wait, timeout)
+        with self._lock:
+            return self._buffer.decode("utf-8", errors="replace")
+
+
 def _start_process(
     exe: str | Path, params: List[str], is_posix: bool
 ) -> subprocess.Popen[bytes]:
@@ -376,27 +446,9 @@ def _start_process(
     """
     return subprocess.Popen(
         [str(exe)] + params,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        bufsize=0,
         close_fds=is_posix,
     )
-
-
-async def _read_process_stderr(process: subprocess.Popen[bytes], n: int = 2**16) -> str:
-    """
-    Read the given number of bytes from the stderr of the given process.
-
-    Read bytes are automatically decoded to utf-8.
-    """
-
-    async def read_stderr() -> bytes:
-        if process.stderr is None:
-            raise ValueError("Process has no stderr")
-        return await asyncio.to_thread(process.stderr.read, n)
-
-    try:
-        return (await asyncio.wait_for(read_stderr(), 0.25)).decode("utf-8")
-    except asyncio.TimeoutError:
-        logger.debug("Timeout reading process stderr")
-        return ""
