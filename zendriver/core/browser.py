@@ -27,10 +27,23 @@ from .. import cdp
 from . import tab, util
 from ._contradict import ContraDict
 from .config import BrowserType, Config, PathLike, Screen, is_posix
-from .connection import Connection
+from .connection import Connection, ProtocolException
 from .proxy import ProxyForwarder, UpstreamProxy
 
 logger = logging.getLogger(__name__)
+
+
+NAVIGATION_TIMEOUT = 10
+
+
+def _is_navigation_committed(current_url: str, requested_url: str) -> bool:
+    return bool(current_url) and (
+        current_url != "about:blank" or requested_url == "about:blank"
+    )
+
+
+def _target_closed_error(target_id: cdp.target.TargetID) -> RuntimeError:
+    return RuntimeError(f"Target {target_id} closed before navigation completed")
 
 
 def _user_agent_platform(user_agent: str) -> str | None:
@@ -435,27 +448,46 @@ class Browser:
         :param new_tab: open new tab
         :param new_window:  open new window
         :return: Page
-        :raises asyncio.TimeoutError:
+        :raises asyncio.TimeoutError: when the navigation does not commit in time
+        :raises RuntimeError: when a new tab or window closes before its navigation
+            commits, for example because the url is a download
         """
         if not self.connection:
             raise RuntimeError("Browser not yet started. use await browser.start()")
 
-        navigated_target_ids: set[cdp.target.TargetID] = set()
-        navigated = asyncio.Event()
-        event_type = cdp.target.TargetInfoChanged
+        if not self.config.autodiscover_targets:
+            if new_tab or new_window:
+                return await self._open_tab_without_discovery(url, new_window)
+            connection, _ = self._get_first_tab()
+            await self._navigate_tab_without_discovery(connection, url)
+            return connection
 
-        async def get_handler(event: cdp.target.TargetInfoChanged) -> None:
+        navigated_target_ids: set[cdp.target.TargetID] = set()
+        destroyed_target_ids: set[cdp.target.TargetID] = set()
+        changed = asyncio.Event()
+
+        async def on_target_info_changed(event: cdp.target.TargetInfoChanged) -> None:
             # ignore TargetInfoChanged event from browser startup
             if event.target_info.url != "about:blank" or url == "about:blank":
                 navigated_target_ids.add(event.target_info.target_id)
-                navigated.set()
+                changed.set()
+
+        async def on_target_destroyed(event: cdp.target.TargetDestroyed) -> None:
+            destroyed_target_ids.add(event.target_id)
+            changed.set()
 
         async def wait_for_navigation(target_id: cdp.target.TargetID) -> None:
             while target_id not in navigated_target_ids:
-                navigated.clear()
-                await navigated.wait()
+                if target_id in destroyed_target_ids:
+                    await self._remove_target(target_id)
+                    raise _target_closed_error(target_id)
+                changed.clear()
+                await changed.wait()
 
-        self.connection.add_handler(event_type, get_handler)
+        self.connection.add_handler(
+            cdp.target.TargetInfoChanged, on_target_info_changed
+        )
+        self.connection.add_handler(cdp.target.TargetDestroyed, on_target_destroyed)
         try:
             if new_tab or new_window:
                 # create new target using the browser session
@@ -464,32 +496,119 @@ class Browser:
                         url, new_window=new_window, enable_begin_frame_control=True
                     )
                 )
+                await asyncio.wait_for(
+                    wait_for_navigation(target_id), NAVIGATION_TIMEOUT
+                )
                 connection = await self._get_tab(target_id)
                 connection.browser = self
-                if connection.target_id is None:
-                    raise RuntimeError("Tab has no target to wait for navigation on")
-            else:
-                if not self.tabs:
-                    raise RuntimeError(
-                        "Browser has no open tab to navigate. Use new_tab=True to open one."
-                    )
-                connection = self.tabs[0]
-                connection.browser = self
-                if connection.target_id is None:
-                    raise RuntimeError("Tab has no target to wait for navigation on")
-                # use the tab to navigate to new url
-                _, _, error_text, is_download = await connection.send(
-                    cdp.page.navigate(url)
-                )
-                # Downloads and aborted navigations (e.g. HTTP 204) commit no new
-                # document, so TargetInfoChanged never fires.
-                if is_download or error_text == "net::ERR_ABORTED":
-                    return connection
+                return connection
 
-            await asyncio.wait_for(wait_for_navigation(connection.target_id), 10)
+            connection, target_id = self._get_first_tab()
+            # use the tab to navigate to new url
+            _, _, error_text, is_download = await connection.send(
+                cdp.page.navigate(url)
+            )
+            # Downloads and aborted navigations (e.g. HTTP 204) commit no new
+            # document, so TargetInfoChanged never fires.
+            if is_download or error_text == "net::ERR_ABORTED":
+                return connection
+            await asyncio.wait_for(wait_for_navigation(target_id), NAVIGATION_TIMEOUT)
+            return connection
         finally:
-            self.connection.remove_handlers(event_type, get_handler)
+            self.connection.remove_handlers(
+                cdp.target.TargetInfoChanged, on_target_info_changed
+            )
+            self.connection.remove_handlers(
+                cdp.target.TargetDestroyed, on_target_destroyed
+            )
 
+    def _get_first_tab(self) -> tuple[tab.Tab, cdp.target.TargetID]:
+        if not self.tabs:
+            raise RuntimeError(
+                "Browser has no open tab to navigate. Use new_tab=True to open one."
+            )
+        connection = self.tabs[0]
+        connection.browser = self
+        if connection.target_id is None:
+            raise RuntimeError("Tab has no target to wait for navigation on")
+        return connection, connection.target_id
+
+    async def _navigate_tab_without_discovery(
+        self, connection: tab.Tab, url: str
+    ) -> None:
+        loader_ids: set[cdp.network.LoaderId] = set()
+        committed = asyncio.Event()
+
+        async def on_frame_navigated(event: cdp.page.FrameNavigated) -> None:
+            if event.frame.parent_id is None:
+                loader_ids.add(event.frame.loader_id)
+                committed.set()
+
+        async def wait_for_commit(loader_id: cdp.network.LoaderId) -> None:
+            while loader_id not in loader_ids:
+                committed.clear()
+                await committed.wait()
+
+        connection.add_handler(cdp.page.FrameNavigated, on_frame_navigated)
+        try:
+            _, loader_id, error_text, is_download = await connection.send(
+                cdp.page.navigate(url)
+            )
+            if is_download or error_text == "net::ERR_ABORTED":
+                return
+            if loader_id is not None:
+                await asyncio.wait_for(wait_for_commit(loader_id), NAVIGATION_TIMEOUT)
+        finally:
+            connection.remove_handlers(cdp.page.FrameNavigated, on_frame_navigated)
+        await connection.update_target()
+
+    async def _open_tab_without_discovery(self, url: str, new_window: bool) -> tab.Tab:
+        if not self.connection:
+            raise RuntimeError("Browser not yet started. use await browser.start()")
+        browser_connection = self.connection
+        target_id = await browser_connection.send(
+            cdp.target.create_target(
+                url, new_window=new_window, enable_begin_frame_control=True
+            )
+        )
+        try:
+            connection = await self._get_tab(target_id)
+        except RuntimeError:
+            raise _target_closed_error(target_id) from None
+        connection.browser = self
+        changed = asyncio.Event()
+
+        async def on_frame_navigated(event: cdp.page.FrameNavigated) -> None:
+            if event.frame.parent_id is None and _is_navigation_committed(
+                event.frame.url, url
+            ):
+                changed.set()
+
+        async def on_detached(event: cdp.target.DetachedFromTarget) -> None:
+            if connection.closed:
+                changed.set()
+
+        connection.add_handler(cdp.page.FrameNavigated, on_frame_navigated)
+        try:
+            frame_tree = await connection.send(cdp.page.get_frame_tree())
+            browser_connection.add_handler(cdp.target.DetachedFromTarget, on_detached)
+            if not connection.closed and not _is_navigation_committed(
+                frame_tree.frame.url, url
+            ):
+                await asyncio.wait_for(changed.wait(), NAVIGATION_TIMEOUT)
+            if not connection.closed:
+                await connection.update_target()
+        except ProtocolException:
+            if not connection.closed:
+                raise
+        finally:
+            connection.remove_handlers(cdp.page.FrameNavigated, on_frame_navigated)
+            browser_connection.remove_handlers(
+                cdp.target.DetachedFromTarget, on_detached
+            )
+        if connection.closed:
+            await self._remove_target(target_id)
+            raise _target_closed_error(target_id)
         return connection
 
     async def create_context(
