@@ -536,16 +536,16 @@ class Browser:
     async def _navigate_tab_without_discovery(
         self, connection: tab.Tab, url: str
     ) -> None:
-        loader_ids: set[cdp.network.LoaderId] = set()
+        committed_urls: dict[cdp.network.LoaderId, str] = {}
         committed = asyncio.Event()
 
         async def on_frame_navigated(event: cdp.page.FrameNavigated) -> None:
             if event.frame.parent_id is None:
-                loader_ids.add(event.frame.loader_id)
+                committed_urls[event.frame.loader_id] = event.frame.url
                 committed.set()
 
         async def wait_for_commit(loader_id: cdp.network.LoaderId) -> None:
-            while loader_id not in loader_ids:
+            while loader_id not in committed_urls:
                 committed.clear()
                 await committed.wait()
 
@@ -560,7 +560,15 @@ class Browser:
                 await asyncio.wait_for(wait_for_commit(loader_id), NAVIGATION_TIMEOUT)
         finally:
             connection.remove_handlers(cdp.page.FrameNavigated, on_frame_navigated)
+        if loader_id is None:
+            await connection.update_target()
+        else:
+            await self._update_target_url(connection, committed_urls[loader_id])
+
+    async def _update_target_url(self, connection: tab.Tab, committed_url: str) -> None:
         await connection.update_target()
+        if connection.target is not None:
+            connection.target.url = committed_url
 
     async def _open_tab_without_discovery(self, url: str, new_window: bool) -> tab.Tab:
         if not self.connection:
@@ -577,11 +585,13 @@ class Browser:
             raise _target_closed_error(target_id) from None
         connection.browser = self
         changed = asyncio.Event()
+        committed_urls: list[str] = []
 
         async def on_frame_navigated(event: cdp.page.FrameNavigated) -> None:
             if event.frame.parent_id is None and _is_navigation_committed(
                 event.frame.url, url
             ):
+                committed_urls.append(event.frame.url)
                 changed.set()
 
         async def on_detached(event: cdp.target.DetachedFromTarget) -> None:
@@ -592,12 +602,12 @@ class Browser:
         try:
             frame_tree = await connection.send(cdp.page.get_frame_tree())
             browser_connection.add_handler(cdp.target.DetachedFromTarget, on_detached)
-            if not connection.closed and not _is_navigation_committed(
-                frame_tree.frame.url, url
-            ):
+            if _is_navigation_committed(frame_tree.frame.url, url):
+                committed_urls.append(frame_tree.frame.url)
+            elif not connection.closed:
                 await asyncio.wait_for(changed.wait(), NAVIGATION_TIMEOUT)
             if not connection.closed:
-                await connection.update_target()
+                await self._update_target_url(connection, committed_urls[-1])
         except ProtocolException:
             if not connection.closed:
                 raise
