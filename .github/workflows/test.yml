@@ -32,6 +32,10 @@ jobs:
         env:
           ZENDRIVER_TEST_BROWSERS: "headless"
           ZENDRIVER_TEST_WORKERS: "3"
+          PYTEST_ADDOPTS: >-
+            --log-level=DEBUG
+            --log-format="%(asctime)s.%(msecs)03d %(levelname)s %(name)s %(message)s"
+            --log-date-format="%H:%M:%S"
         shell: bash
         run: ./scripts/test.sh
       - name: Upload test artifacts

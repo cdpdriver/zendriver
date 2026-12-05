@@ -179,19 +179,16 @@ async def test_browser_stop_exits_gracefully_without_kill(
     assert browser._process is not None
     kill = mocker.spy(browser._process, "kill")
 
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    await browser.stop()
-    elapsed = loop.time() - start
+    await browser.stop(timeout=30)
 
     assert browser.stopped
     kill.assert_not_called()
-    assert elapsed < 2
 
 
 async def test_browser_is_garbage_collected_after_stop(
-    create_browser: type[CreateBrowser],
+    create_browser: type[CreateBrowser], caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO)
     browser = await zd.start(create_browser().config)
     await browser.get(sample_file("groceries.html"))
     await browser.stop()

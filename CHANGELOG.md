@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Browser.stop()` accepts a `timeout` (default 3 seconds) for how long to wait for the browser process to exit gracefully before killing it @stephanlensky
+
 ### Changed
 
 - `Browser.get()` with `new_tab=True` or `new_window=True` now raises `RuntimeError` as soon as the new tab closes before its navigation commits, for example when the URL is a download, instead of `asyncio.TimeoutError` after 10 seconds @I1Kuz

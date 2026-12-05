@@ -46,6 +46,10 @@ def _target_closed_error(target_id: cdp.target.TargetID) -> RuntimeError:
     return RuntimeError(f"Target {target_id} closed before navigation completed")
 
 
+def _get_elapsed(started: float) -> float:
+    return asyncio.get_running_loop().time() - started
+
+
 def _user_agent_platform(user_agent: str) -> str | None:
     """
     the platform of the chrome sending the given user agent, named as in its
@@ -455,6 +459,14 @@ class Browser:
         if not self.connection:
             raise RuntimeError("Browser not yet started. use await browser.start()")
 
+        started = asyncio.get_running_loop().time()
+        logger.debug(
+            "navigating to %s (new_tab=%s, new_window=%s, autodiscover_targets=%s)",
+            url,
+            new_tab,
+            new_window,
+            self.config.autodiscover_targets,
+        )
         if not self.config.autodiscover_targets:
             if new_tab or new_window:
                 return await self._open_tab_without_discovery(url, new_window)
@@ -496,8 +508,19 @@ class Browser:
                         url, new_window=new_window, enable_begin_frame_control=True
                     )
                 )
+                logger.debug(
+                    "created target %s for %s after %.3fs",
+                    target_id,
+                    url,
+                    _get_elapsed(started),
+                )
                 await asyncio.wait_for(
                     wait_for_navigation(target_id), NAVIGATION_TIMEOUT
+                )
+                logger.debug(
+                    "navigation of target %s committed after %.3fs",
+                    target_id,
+                    _get_elapsed(started),
                 )
                 connection = await self._get_tab(target_id)
                 connection.browser = self
@@ -505,14 +528,28 @@ class Browser:
 
             connection, target_id = self._get_first_tab()
             # use the tab to navigate to new url
-            _, _, error_text, is_download = await connection.send(
+            _, loader_id, error_text, is_download = await connection.send(
                 cdp.page.navigate(url)
+            )
+            logger.debug(
+                "Page.navigate of target %s returned after %.3fs "
+                "(loader_id=%s, error_text=%s, is_download=%s)",
+                target_id,
+                _get_elapsed(started),
+                loader_id,
+                error_text,
+                is_download,
             )
             # Downloads and aborted navigations (e.g. HTTP 204) commit no new
             # document, so TargetInfoChanged never fires.
             if is_download or error_text == "net::ERR_ABORTED":
                 return connection
             await asyncio.wait_for(wait_for_navigation(target_id), NAVIGATION_TIMEOUT)
+            logger.debug(
+                "navigation of target %s committed after %.3fs",
+                target_id,
+                _get_elapsed(started),
+            )
             return connection
         finally:
             self.connection.remove_handlers(
@@ -549,15 +586,30 @@ class Browser:
                 committed.clear()
                 await committed.wait()
 
+        started = asyncio.get_running_loop().time()
         connection.add_handler(cdp.page.FrameNavigated, on_frame_navigated)
         try:
             _, loader_id, error_text, is_download = await connection.send(
                 cdp.page.navigate(url)
             )
+            logger.debug(
+                "Page.navigate of target %s returned after %.3fs "
+                "(loader_id=%s, error_text=%s, is_download=%s)",
+                connection.target_id,
+                _get_elapsed(started),
+                loader_id,
+                error_text,
+                is_download,
+            )
             if is_download or error_text == "net::ERR_ABORTED":
                 return
             if loader_id is not None:
                 await asyncio.wait_for(wait_for_commit(loader_id), NAVIGATION_TIMEOUT)
+                logger.debug(
+                    "navigation of target %s committed after %.3fs",
+                    connection.target_id,
+                    _get_elapsed(started),
+                )
         finally:
             connection.remove_handlers(cdp.page.FrameNavigated, on_frame_navigated)
         if loader_id is None:
@@ -574,10 +626,17 @@ class Browser:
         if not self.connection:
             raise RuntimeError("Browser not yet started. use await browser.start()")
         browser_connection = self.connection
+        started = asyncio.get_running_loop().time()
         target_id = await browser_connection.send(
             cdp.target.create_target(
                 url, new_window=new_window, enable_begin_frame_control=True
             )
+        )
+        logger.debug(
+            "created target %s for %s after %.3fs",
+            target_id,
+            url,
+            _get_elapsed(started),
         )
         try:
             connection = await self._get_tab(target_id)
@@ -601,12 +660,23 @@ class Browser:
         connection.add_handler(cdp.page.FrameNavigated, on_frame_navigated)
         try:
             frame_tree = await connection.send(cdp.page.get_frame_tree())
+            logger.debug(
+                "frame tree of target %s read after %.3fs (url=%s)",
+                target_id,
+                _get_elapsed(started),
+                frame_tree.frame.url,
+            )
             browser_connection.add_handler(cdp.target.DetachedFromTarget, on_detached)
             if _is_navigation_committed(frame_tree.frame.url, url):
                 committed_urls.append(frame_tree.frame.url)
             elif not connection.closed:
                 await asyncio.wait_for(changed.wait(), NAVIGATION_TIMEOUT)
             if not connection.closed:
+                logger.debug(
+                    "navigation of target %s committed after %.3fs",
+                    target_id,
+                    _get_elapsed(started),
+                )
                 await self._update_target_url(connection, committed_urls[-1])
         except ProtocolException:
             if not connection.closed:
@@ -740,12 +810,18 @@ class Browser:
         self._http = HTTPApi((self.config.host, self.config.port))
         util.get_registered_instances().add(self)
         # try to connect immediately, then retry at the configured interval
+        started = asyncio.get_running_loop().time()
         connected = await self.test_connection()
         for _ in range(self.config.browser_connection_max_tries):
             if connected:
                 break
             await asyncio.sleep(self.config.browser_connection_timeout)
             connected = await self.test_connection()
+        logger.debug(
+            "browser connection test %s after %.3fs",
+            "succeeded" if connected else "failed",
+            _get_elapsed(started),
+        )
 
         if not self.info:
             if self._process_stderr is not None:
@@ -1040,12 +1116,18 @@ class Browser:
                 else:
                     del self._i
 
-    async def stop(self) -> None:
+    async def stop(self, timeout: float = 3.0) -> None:
+        """
+        stop the browser.
+
+        :param timeout: how long to wait for the browser process to exit after asking
+            it to terminate, in seconds, before killing it
+        """
         asyncio_atexit.unregister(self._atexit_cleanup)
         util.get_registered_instances().discard(self)
-        await self._stop()
+        await self._stop(timeout)
 
-    async def _stop(self) -> None:
+    async def _stop(self, timeout: float = 3.0) -> None:
         if not self.connection and not self._process:
             return
 
@@ -1070,15 +1152,22 @@ class Browser:
             try:
                 self._process.terminate()
                 logger.debug("gracefully stopping browser process")
-                # wait 3 seconds for the browser to stop
-                for _ in range(12):
-                    if self._process.poll() is not None:
+                loop = asyncio.get_running_loop()
+                started = loop.time()
+                while self._process.poll() is None:
+                    if loop.time() - started >= timeout:
+                        logger.debug(
+                            "browser process did not stop after %.3fs. killing it",
+                            _get_elapsed(started),
+                        )
+                        self._process.kill()
+                        logger.debug("killed browser process")
                         break
                     await asyncio.sleep(0.25)
                 else:
-                    logger.debug("browser process did not stop. killing it")
-                    self._process.kill()
-                    logger.debug("killed browser process")
+                    logger.debug(
+                        "browser process stopped after %.3fs", _get_elapsed(started)
+                    )
 
                 await asyncio.to_thread(self._process.wait)
 
