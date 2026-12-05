@@ -185,6 +185,7 @@ class Browser:
 
     _process: subprocess.Popen[bytes] | None
     _process_pid: int | None
+    _process_stderr: util._ProcessStderr | None
     _http: HTTPApi | None = None
     _cookies: CookieJar | None = None
     _update_target_info_mutex: asyncio.Lock
@@ -268,6 +269,7 @@ class Browser:
         self._target = None
         self._process = None
         self._process_pid = None
+        self._process_stderr = None
         self._is_updating = asyncio.Event()
         self.connection = None
         self._proxy_forwarders: List[ProxyForwarder] = []
@@ -594,6 +596,8 @@ class Browser:
         if not connect_existing:
             self._process = util._start_process(exe, params, is_posix)
             self._process_pid = self._process.pid
+            if self._process.stderr is not None:
+                self._process_stderr = util._ProcessStderr(self._process.stderr, logger)
 
         self._http = HTTPApi((self.config.host, self.config.port))
         util.get_registered_instances().add(self)
@@ -606,8 +610,8 @@ class Browser:
             connected = await self.test_connection()
 
         if not self.info:
-            if self._process is not None:
-                stderr = await util._read_process_stderr(self._process)
+            if self._process_stderr is not None:
+                stderr = await self._process_stderr.get_text()
                 logger.info(
                     "Browser stderr: %s", stderr if stderr else "No output from browser"
                 )
@@ -625,8 +629,8 @@ class Browser:
                 )
             )
 
-        if self._process is not None:
-            util._discard_process_stderr(self._process)
+        if self._process_stderr is not None:
+            self._process_stderr.stop_buffering()
 
         self.connection = Connection(self.info.webSocketDebuggerUrl, _owner=self)
 
@@ -945,9 +949,9 @@ class Browser:
                 # the process was not found while trying to terminate or kill it
                 pass
 
-            util._discard_process_stderr(self._process)
             self._process = None
             self._process_pid = None
+            self._process_stderr = None
 
         await self._cleanup_temporary_profile()
 
