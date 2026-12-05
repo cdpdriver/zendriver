@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+### Added
+
+### Changed
+
+### Removed
+
+## [0.18.1] - 2026-12-05
+
+### Fixed
+
 - Fix `mypy` `no-any-return` error on Windows in `zendriver.core.config.is_root()` @I1Kuz
 - Fix `cdp.target.TargetFilter` raising `TypeError: Object of type FilterEntry is not JSON serializable` when passed to `Target` commands, and `cdp.dom_snapshot.ArrayOfStrings.from_json` returning plain integers instead of `StringIndex` items @I1Kuz
 - Fix browser processes hanging when their `stdout` or `stderr` output fills the OS pipe buffer: `stdin` and `stdout` now use `DEVNULL`, and `stderr` is drained in the background while still capturing startup errors and logging later output at `DEBUG` level @I1Kuz
@@ -25,8 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Browser.get()` with `new_tab=True` or `new_window=True` now raises `RuntimeError` as soon as the new tab closes before its navigation commits, for example when the URL is a download, instead of `asyncio.TimeoutError` after 10 seconds @I1Kuz
 - CSS queries (`Tab.query_selector`, `Tab.query_selector_all`) now reuse a cached document tree and node index instead of requesting the complete DOM via `DOM.getDocument` on every call. `query_selector` is roughly 30-40x faster and `query_selector_all` roughly 20x faster on repeated queries, with one extra `DOM.getDocument` per document or navigation.
-
-### Removed
 
 ## [0.18.0] - 2026-11-20
 
