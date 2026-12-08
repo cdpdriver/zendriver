@@ -19,13 +19,14 @@ import urllib.parse
 import urllib.request
 import warnings
 from collections import defaultdict
-from typing import Any, List, Literal, Tuple, Union, overload
+from typing import Any, List, Literal, Tuple, Union, cast, overload
 
 import asyncio_atexit
 
 from .. import cdp
 from . import tab, util
 from ._contradict import ContraDict
+from ._types import JsonValue
 from .config import BrowserType, Config, PathLike, Screen, is_posix
 from .connection import Connection, ProtocolException
 from .proxy import ProxyForwarder, UpstreamProxy
@@ -846,7 +847,7 @@ class Browser:
         if self._process_stderr is not None:
             self._process_stderr.stop_buffering()
 
-        self.connection = Connection(self.info.webSocketDebuggerUrl, _owner=self)
+        self.connection = Connection(str(self.info.webSocketDebuggerUrl), _owner=self)
 
         if self.config.autodiscover_targets:
             logger.info("enabling autodiscover targets")
@@ -1372,15 +1373,15 @@ class HTTPApi:
         self.host, self.port = addr
         self.api = "http://%s:%d" % (self.host, self.port)
 
-    async def get(self, endpoint: str) -> Any:
+    async def get(self, endpoint: str) -> JsonValue:
         return await self._request(endpoint)
 
-    async def post(self, endpoint: str, data: dict[str, str]) -> Any:
+    async def post(self, endpoint: str, data: dict[str, str]) -> JsonValue:
         return await self._request(endpoint, method="POST", data=data)
 
     async def _request(
         self, endpoint: str, method: str = "GET", data: dict[str, str] | None = None
-    ) -> Any:
+    ) -> JsonValue:
         url = urllib.parse.urljoin(
             self.api, f"json/{endpoint}" if endpoint else "/json"
         )
@@ -1397,7 +1398,7 @@ class HTTPApi:
         response = await asyncio.get_running_loop().run_in_executor(
             None, lambda: urllib.request.urlopen(request, timeout=10)
         )
-        return json.loads(response.read())
+        return cast(JsonValue, json.loads(response.read()))
 
 
 def _to_cookiejar_cookie(cookie: cdp.network.Cookie) -> http.cookiejar.Cookie:

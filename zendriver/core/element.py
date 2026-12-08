@@ -13,6 +13,7 @@ from deprecated import deprecated
 from .. import cdp
 from . import util
 from ._contradict import ContraDict
+from ._types import JsonValue
 from .config import PathLike
 from .keys import KeyEvents, KeyPressEvent, SpecialKeys
 
@@ -259,7 +260,7 @@ class Element:
                 # the html element, so forward it
                 self.attrs[key] = value
 
-    def __getitem__(self, item: str) -> typing.Any:
+    def __getitem__(self, item: str) -> object:
         # we probably deal with an attribute of
         # the html element, so forward it
         return self.attrs.get(item, None)
@@ -442,10 +443,8 @@ class Element:
         )
 
     async def get_js_attributes(self) -> ContraDict:
-        return ContraDict(
-            json.loads(
-                await self.apply(
-                    """
+        raw = await self.apply(
+            """
             function (e) {
                 let o = {}
                 for(let k in e){
@@ -454,14 +453,17 @@ class Element:
                 return JSON.stringify(o)
             }
             """
-                )
-            )
         )
+        if not isinstance(raw, str):
+            raise TypeError(
+                f"expected JSON string from element attributes, got {type(raw).__name__}"
+            )
+        return ContraDict(json.loads(raw))
 
-    def __await__(self) -> typing.Any:
+    def __await__(self) -> typing.Generator[typing.Any, None, Element]:
         return self.update().__await__()
 
-    def __call__(self, js_method: str) -> typing.Any:
+    def __call__(self, js_method: str) -> typing.Awaitable[JsonValue]:
         """
         calling the element object will call a js method on the object
         eg, element.play() in case of a video element, it will call .play()
@@ -471,13 +473,40 @@ class Element:
         """
         return self.apply(f"(e) => e['{js_method}']()")
 
+    @typing.overload
+    async def apply(
+        self,
+        js_function: str,
+        return_by_value: typing.Literal[True] = ...,
+        *,
+        await_promise: bool = ...,
+    ) -> JsonValue: ...
+
+    @typing.overload
+    async def apply(
+        self,
+        js_function: str,
+        return_by_value: typing.Literal[False],
+        *,
+        await_promise: bool = ...,
+    ) -> cdp.runtime.RemoteObject: ...
+
+    @typing.overload
+    async def apply(
+        self,
+        js_function: str,
+        return_by_value: bool = ...,
+        *,
+        await_promise: bool = ...,
+    ) -> JsonValue | cdp.runtime.RemoteObject: ...
+
     async def apply(
         self,
         js_function: str,
         return_by_value: bool = True,
         *,
         await_promise: bool = False,
-    ) -> typing.Any:
+    ) -> JsonValue | cdp.runtime.RemoteObject:
         """
         apply javascript to this element. the given js_function string should accept the js element as parameter,
         and can be a arrow function, or function declaration.
@@ -496,7 +525,7 @@ class Element:
             cdp.dom.resolve_node(backend_node_id=self.backend_node_id)
         )
         result: typing.Tuple[
-            cdp.runtime.RemoteObject, typing.Any
+            cdp.runtime.RemoteObject, cdp.runtime.ExceptionDetails | None
         ] = await self._tab.send(
             cdp.runtime.call_function_on(
                 js_function,
@@ -511,10 +540,9 @@ class Element:
         )
         if result and result[0]:
             if return_by_value:
-                return result[0].value
+                return typing.cast(JsonValue, result[0].value)
             return result[0]
-        elif result[1]:
-            return result[1]
+        return None
 
     async def get_position(self, abs: bool = False) -> Position | None:
         if not self._remote_object or not self.parent or not self.object_id:
@@ -531,6 +559,10 @@ class Element:
             if abs:
                 scroll_y = await self.tab.evaluate("window.scrollY")
                 scroll_x = await self.tab.evaluate("window.scrollX")
+                if not isinstance(scroll_x, (int, float)) or not isinstance(
+                    scroll_y, (int, float)
+                ):
+                    raise TypeError("expected numeric scroll offset")
                 abs_x = pos.left + scroll_x + (pos.width / 2)
                 abs_y = pos.top + scroll_y + (pos.height / 2)
                 pos.abs_x = abs_x

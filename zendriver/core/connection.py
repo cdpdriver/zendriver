@@ -19,6 +19,7 @@ from typing import (
     Optional,
     TypeVar,
     Union,
+    cast,
 )
 
 import websockets
@@ -613,7 +614,7 @@ class Connection(metaclass=CantTouchThis):
         if exc_type and exc_val:
             raise exc_type(exc_val)
 
-    def __await__(self) -> Any:
+    def __await__(self) -> Generator[Any, None, None]:
         """
         updates targets and wait for event listener to report idle.
         idle is reported when no new events are received for the duration of 1 second
@@ -719,7 +720,11 @@ class Connection(metaclass=CantTouchThis):
                     logger.debug("registered %s", domain_mod)
                     self.enabled_domains.append(domain_mod)
 
-                    await self.send(domain_mod.enable(), _is_update=True)
+                    enable_fn = cast(
+                        Callable[[], Generator[dict[str, Any], dict[str, Any], object]],
+                        getattr(domain_mod, "enable"),
+                    )
+                    await self.send(enable_fn(), _is_update=True)
 
                 except:  # noqa - as broad as possible, we don't want an error before the "actual" request is sent
                     logger.debug("", exc_info=True)
@@ -951,7 +956,9 @@ class Connection(metaclass=CantTouchThis):
         tx.session_id = session_id
         await self.websocket.send(tx.message)
 
-    async def _send_oneshot(self, cdp_obj: Any) -> Any:
+    async def _send_oneshot(
+        self, cdp_obj: Generator[dict[str, Any], dict[str, Any], T]
+    ) -> T | None:
         if self.websocket is None:
             raise ValueError("no websocket connection")
 
@@ -966,6 +973,7 @@ class Connection(metaclass=CantTouchThis):
             return await tx
         except ProtocolException:
             pass
+        return None
 
 
 def _accepts_connection_argument(handler: Callable[..., Any]) -> bool:

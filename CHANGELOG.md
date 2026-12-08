@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replace `Any` return types on public APIs (`Tab.evaluate`, `Tab.js_dumps`, `Element.apply`, `Element.__call__`, `Element.__await__`, `Element.__getitem__`, `Connection.__await__`, `Connection._send_oneshot`, `HTTPApi`, `ContraDict.__getattribute__`, `util.cdp_get_module`, and `util.compare_target_info`) so they no longer leak `Any` into strict type-checked downstream code @I1Kuz
+
 ### Added
+
+- Export the `JsonValue` type alias from `zendriver` @I1Kuz
 
 ### Changed
 
