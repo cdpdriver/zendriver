@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import subprocess
 import threading
@@ -127,6 +128,16 @@ async def create_from_undetected_chromedriver(driver: Any) -> Browser:
 
 def get_registered_instances() -> Set[Browser]:
     return __registered__instances__
+
+
+def is_ip_or_localhost(host: str) -> bool:
+    """whether chrome's devtools server accepts the host in a Host header"""
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        name = host.lower().rstrip(".")
+        return name == "localhost" or name.endswith(".localhost")
 
 
 def free_port() -> int:

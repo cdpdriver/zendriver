@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix `Element.clear_input()` and `Element.clear_input_by_deleting()` not clearing `<textarea>` elements @stephanlensky
 - Fix calling an element with a method name containing a quote, such as `element("x'y")`, producing invalid JavaScript @stephanlensky
+- Fix connecting to an existing browser on another host, such as `Config(host="host.docker.internal", port=9222)` from inside a Docker container, by connecting to the configured host and port instead of the websocket address reported by the browser, and by sending a `localhost` Host header, which the browser requires, when the host is a host name @stephanlensky
 
 ### Added
 

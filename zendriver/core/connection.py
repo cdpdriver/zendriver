@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import types
+import urllib.parse
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -440,10 +441,12 @@ class Connection(metaclass=CantTouchThis):
             await self._attach_session(browser_connection)
         elif self.websocket is None:
             try:
+                url, address = _get_connect_address(self.websocket_url)
                 self.websocket = await websockets.connect(
-                    self.websocket_url,
+                    url,
                     ping_timeout=PING_TIMEOUT,
                     max_size=MAX_SIZE,
+                    **address,
                 )
                 self.listener = Listener(self)
             except (Exception,) as e:
@@ -993,6 +996,19 @@ class Connection(metaclass=CantTouchThis):
         except ProtocolException:
             pass
         return None
+
+
+def _get_connect_address(websocket_url: str) -> tuple[str, dict[str, Any]]:
+    """
+    the url and connection arguments to open a websocket, connecting to the host
+    of the url with a localhost Host header when chrome would reject its host name
+    """
+    url = urllib.parse.urlsplit(websocket_url)
+    if url.hostname is None or util.is_ip_or_localhost(url.hostname):
+        return websocket_url, {}
+    port = url.port or 80
+    local_url = url._replace(netloc=f"localhost:{port}").geturl()
+    return local_url, {"host": url.hostname, "port": port}
 
 
 def _accepts_connection_argument(handler: Callable[..., Any]) -> bool:
