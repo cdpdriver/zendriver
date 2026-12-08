@@ -144,6 +144,25 @@ async def test_send_keys_non_ascii(browser: zd.Browser) -> None:
     assert await get_key_events(tab, "keydown") == ["h", "l", "l", "o", " ", " "]
 
 
+async def test_send_keys_multi_code_point_graphemes(browser: zd.Browser) -> None:
+    tab = await open_key_events_page(browser)
+    textarea = await tab.select("#textarea")
+    text = "👍🏽 🇺🇸 👨‍👩‍👧‍👦 🏳️‍🌈 é"
+
+    await textarea.send_keys(text)
+
+    assert await tab.evaluate("document.getElementById('textarea').value") == text
+
+
+def test_from_text_splits_long_graphemes_into_char_events() -> None:
+    family = "👨‍👩‍👧"
+
+    payloads = KeyEvents.from_text(family, KeyPressEvent.DOWN_AND_UP)
+
+    assert [p["type_"] for p in payloads] == ["char"] * len(payloads)
+    assert [p["text"] for p in payloads] == ["👨‍", "👩‍", "👧"]
+
+
 def test_from_text_carriage_return_newline_is_one_enter() -> None:
     payloads = KeyEvents.from_text("\r\n", KeyPressEvent.DOWN_AND_UP)
 
