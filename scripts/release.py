@@ -190,7 +190,7 @@ def write_changelog(new_version: str, dryrun: bool) -> str:
 
     new_changelog_content = re.sub(
         CHANGELOG_MD_UNRELEASED_REGEX,
-        f"{CHANGELOG_MD_UNRELEASED_TEMPLATE}{new_version_section}\n\n##",
+        lambda _: f"{CHANGELOG_MD_UNRELEASED_TEMPLATE}{new_version_section}\n\n##",
         changelog_content,
     )
 
