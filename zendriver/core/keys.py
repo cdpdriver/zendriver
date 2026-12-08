@@ -344,7 +344,7 @@ class KeyEvents:
 
         if KeyEvents.is_english_alphabet(key):
             return f"Key{key.upper()}", ord(key.upper())
-        elif key.isdigit() or key in KeyEvents.NUM_SHIFT:
+        elif (key.isascii() and key.isdigit()) or key in KeyEvents.NUM_SHIFT:
             digit = (
                 str(KeyEvents.NUM_SHIFT.index(key))
                 if key in KeyEvents.NUM_SHIFT
@@ -356,7 +356,7 @@ class KeyEvents:
         elif key == "\t":
             return SpecialKeys.TAB.value
         elif key == " ":
-            return SpecialKeys.SPACE.value
+            return self._handle_special_key_lookup(SpecialKeys.SPACE)
         elif key in KeyEvents.SPECIAL_CHAR_MAP:
             return KeyEvents.SPECIAL_CHAR_MAP[key]
         elif key in KeyEvents.SPECIAL_CHAR_SHIFT_MAP.keys():
@@ -368,7 +368,10 @@ class KeyEvents:
         """Handle special key lookup logic."""
         if key in KeyEvents.MODIFIER_KEYS:
             return f"{key.value[0]}Left", key.value[1]
-        return key.value
+        code, key_code = key.value
+        if key == SpecialKeys.SPACE:
+            code = "Space"
+        return code, key_code
 
     def _decompose_modifiers(
         self, modifiers: Union[KeyModifiers, int]
@@ -523,7 +526,7 @@ class KeyEvents:
 
             # Handle special characters
             key_events: KeyEvents
-            if grapheme_char in ["\n", "\r"]:
+            if grapheme_char in ["\n", "\r", "\r\n"]:
                 key_events = cls(SpecialKeys.ENTER)
             elif grapheme_char == "\t":
                 key_events = cls(SpecialKeys.TAB)

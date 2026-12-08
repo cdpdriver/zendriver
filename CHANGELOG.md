@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Tab.evaluate()`, `Tab.js_dumps()`, `Element.apply()`, calling an element, and `HTTPApi.get()` and `HTTPApi.post()` are now annotated to return `JsonValue` instead of `Any`, so strict type checkers no longer see `Any`. This only changes type annotations, but type-checked code that uses these results directly, such as `title: str = await tab.evaluate("document.title")`, must now narrow them first with `isinstance()` or `typing.cast()` @I1Kuz @stephanlensky
 - Awaiting a `Tab` or `Connection` and `Connection.wait()` now return the tab or connection itself instead of `None`, and awaiting an `Element` is annotated to return the `Element` @I1Kuz @stephanlensky
 - `Element.apply()` and calling an element now raise `ProtocolException` when the JavaScript function throws, like `Tab.evaluate()`, instead of returning the thrown value @stephanlensky
+- `Element.send_keys()` now types text as `keyDown`/`keyUp` key presses instead of `char` events, so the page's `keydown` and `keyup` listeners fire: `\n` (or `\r\n`) presses Enter and `\t` presses Tab, moving focus like a real Tab key. Characters without a key, such as emojis and non-ASCII letters, are still sent as `char` events. The previous behavior is available with `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
 
 ### Removed
 
