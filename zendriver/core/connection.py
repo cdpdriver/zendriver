@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 
 T = TypeVar("T")
+ConnectionT = TypeVar("ConnectionT", bound="Connection")
 
 GLOBAL_DELAY = 0.005
 MAX_SIZE: int = 2**28
@@ -570,7 +571,7 @@ class Connection(metaclass=CantTouchThis):
         """
         asyncio.ensure_future(self.send(cdp_obj))
 
-    async def wait(self, t: int | float | None = None) -> None:
+    async def wait(self: ConnectionT, t: int | float | None = None) -> ConnectionT:
         """
         waits until the event listener reports idle (no new events received in certain timespan).
         when `t` is provided, ensures waiting for `t` seconds, no matter what.
@@ -596,10 +597,11 @@ class Connection(metaclass=CantTouchThis):
             if isinstance(t, (int, float)):
                 # explicit time is given, which is now passed
                 # so bail out early
-                return
+                return self
         except AttributeError:
             # no listener created yet
             pass
+        return self
 
     async def __aenter__(self) -> "Connection":
         """:meta private:"""
@@ -613,7 +615,7 @@ class Connection(metaclass=CantTouchThis):
         if exc_type and exc_val:
             raise exc_type(exc_val)
 
-    def __await__(self) -> Any:
+    def __await__(self: ConnectionT) -> Generator[Any, None, ConnectionT]:
         """
         updates targets and wait for event listener to report idle.
         idle is reported when no new events are received for the duration of 1 second
@@ -951,7 +953,9 @@ class Connection(metaclass=CantTouchThis):
         tx.session_id = session_id
         await self.websocket.send(tx.message)
 
-    async def _send_oneshot(self, cdp_obj: Any) -> Any:
+    async def _send_oneshot(
+        self, cdp_obj: Generator[dict[str, Any], dict[str, Any], T]
+    ) -> T | None:
         if self.websocket is None:
             raise ValueError("no websocket connection")
 
@@ -966,6 +970,7 @@ class Connection(metaclass=CantTouchThis):
             return await tx
         except ProtocolException:
             pass
+        return None
 
 
 def _accepts_connection_argument(handler: Callable[..., Any]) -> bool:

@@ -331,7 +331,7 @@ def loop() -> AbstractEventLoop:
     return loop
 
 
-def cdp_get_module(domain: Union[str, types.ModuleType]) -> Any:
+def cdp_get_module(domain: Union[str, types.ModuleType]) -> types.ModuleType:
     """
     get cdp module by given string
 

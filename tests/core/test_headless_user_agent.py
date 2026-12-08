@@ -165,17 +165,18 @@ async def test_user_agent_is_a_visible_chrome_with_client_hints(
     tab = await browser.get(url)
 
     user_agent = await tab.evaluate("navigator.userAgent")
+    assert isinstance(user_agent, str)
     assert "Headless" not in user_agent
     assert "Chrome/" in user_agent
 
-    hints = json.loads(
-        await tab.evaluate(
-            "navigator.userAgentData.getHighEntropyValues("
-            "['architecture', 'bitness', 'platformVersion', 'fullVersionList']"
-            ").then(JSON.stringify)",
-            await_promise=True,
-        )
+    hints_json = await tab.evaluate(
+        "navigator.userAgentData.getHighEntropyValues("
+        "['architecture', 'bitness', 'platformVersion', 'fullVersionList']"
+        ").then(JSON.stringify)",
+        await_promise=True,
     )
+    assert isinstance(hints_json, str)
+    hints = json.loads(hints_json)
     assert hints["brands"]
     assert hints["fullVersionList"]
     assert hints["bitness"]
@@ -220,17 +221,18 @@ async def test_cross_site_iframes_see_the_user_agent_from_their_first_script(
         frame = next(frame for frame in frames if (frame.url or "").endswith(suffix))
         await frame.select("#ua")
         user_agent = await frame.evaluate("document.getElementById('ua').innerText")
+        assert isinstance(user_agent, str)
         assert "Headless" not in user_agent, suffix
         assert "Chrome/" in user_agent, suffix
         brands = await frame.evaluate("document.getElementById('brands').innerText")
+        assert isinstance(brands, str)
         assert int(brands) > 0, suffix
 
     worker_user_agent = ""
     for _ in range(50):
-        worker_user_agent = await tab.evaluate(
-            "document.getElementById('worker-ua').innerText"
-        )
-        if worker_user_agent:
+        evaluated = await tab.evaluate("document.getElementById('worker-ua').innerText")
+        if isinstance(evaluated, str) and evaluated:
+            worker_user_agent = evaluated
             break
         await asyncio.sleep(0.1)
     assert "Chrome/" in worker_user_agent, "the worker never reported"

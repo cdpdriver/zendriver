@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix `Element.clear_input()` and `Element.clear_input_by_deleting()` not clearing `<textarea>` elements @stephanlensky
+- Fix calling an element with a method name containing a quote, such as `element("x'y")`, producing invalid JavaScript @stephanlensky
+
 ### Added
 
+- Export a `JsonValue` type alias from `zendriver` for the JSON values returned by `Tab.evaluate()` and `Element.apply()` @I1Kuz @stephanlensky
+
 ### Changed
+
+- `Tab.evaluate()`, `Tab.js_dumps()`, `Element.apply()`, calling an element, and `HTTPApi.get()` and `HTTPApi.post()` are now annotated to return `JsonValue` instead of `Any`, so strict type checkers no longer see `Any`. This only changes type annotations, but type-checked code that uses these results directly, such as `title: str = await tab.evaluate("document.title")`, must now narrow them first with `isinstance()` or `typing.cast()` @I1Kuz @stephanlensky
+- Awaiting a `Tab` or `Connection` and `Connection.wait()` now return the tab or connection itself instead of `None`, and awaiting an `Element` is annotated to return the `Element` @I1Kuz @stephanlensky
+- `Element.apply()` and calling an element now raise `ProtocolException` when the JavaScript function throws, like `Tab.evaluate()`, instead of returning the thrown value @stephanlensky
 
 ### Removed
 

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 
 [[package]]
@@ -1131,6 +1131,7 @@ dev = [
     { name = "types-psutil" },
     { name = "types-pyyaml" },
     { name = "types-requests" },
+    { name = "typing-extensions" },
 ]
 
 [package.metadata]
@@ -1161,4 +1162,5 @@ dev = [
     { name = "types-psutil", specifier = ">=7.0.0.20251001" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20240917" },
     { name = "types-requests", specifier = ">=2.32.0.20241016" },
+    { name = "typing-extensions", specifier = ">=4.16.0" },
 ]

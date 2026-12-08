@@ -778,6 +778,58 @@ async def test_awaiting_new_tab_does_not_raise(browser: zd.Browser) -> None:
     assert await tab.evaluate("1 + 1") == 2
 
 
+async def test_awaiting_tab_and_element_returns_them(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    button = await tab.select("#download_file")
+
+    assert await tab is tab
+    assert await button is button
+
+
+async def test_element_apply_raises_on_javascript_error(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    button = await tab.select("#download_file")
+
+    with pytest.raises(ProtocolException):
+        await button.apply("(e) => { throw new Error('apply failed') }")
+
+
+async def test_element_call_escapes_method_name(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    button = await tab.select("#download_file")
+
+    await button("focus")
+    assert await tab.evaluate("document.activeElement.id") == "download_file"
+
+    with pytest.raises(ProtocolException):
+        await button("x'] || (window.injected = true) || e['blur")
+    assert await tab.evaluate("window.injected") is None
+
+
+async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<textarea id=\"notes\">hello</textarea>')"
+    )
+    textarea = await tab.select("#notes")
+
+    await textarea.clear_input()
+
+    assert await textarea.apply("(e) => e.value") == ""
+
+
+async def test_clear_input_by_deleting_clears_textarea(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<textarea id=\"notes\">hi</textarea>')"
+    )
+    textarea = await tab.select("#notes")
+
+    await textarea.clear_input_by_deleting()
+
+    assert await textarea.apply("(e) => e.value") == ""
+
+
 async def test_response_to_cancelled_command_does_not_stop_listener(
     browser: zd.Browser,
 ) -> None:

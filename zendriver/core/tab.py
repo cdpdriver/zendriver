@@ -22,11 +22,13 @@ from typing import (
     Tuple,
     Union,
     cast,
+    overload,
 )
 
 from .intercept import BaseFetchInterception
 from .. import cdp
 from . import element, util
+from ._types import JsonValue
 from .config import PathLike
 from .connection import Connection, ProtocolException
 from .expect import DownloadExpectation, RequestExpectation, ResponseExpectation
@@ -960,7 +962,7 @@ class Tab(Connection):
 
     async def evaluate(
         self, expression: str, await_promise: bool = False, return_by_value: bool = True
-    ) -> Any:
+    ) -> JsonValue:
         ser: cdp.runtime.SerializationOptions | None = None
         if not return_by_value:
             ser = cdp.runtime.SerializationOptions(
@@ -983,15 +985,38 @@ class Tab(Connection):
             raise ProtocolException(errors)
 
         if return_by_value:
-            return remote_object.value
+            return cast(JsonValue, remote_object.value)
         # deep_serialized_value is guaranteed to be present when
         # serialization_options.serialization="deep"
-        return cast(DeepSerializedValue, remote_object.deep_serialized_value).value
+        return cast(
+            JsonValue,
+            cast(DeepSerializedValue, remote_object.deep_serialized_value).value,
+        )
+
+    @overload
+    async def js_dumps(
+        self, obj_name: str, return_by_value: Literal[True] = ...
+    ) -> JsonValue: ...
+
+    @overload
+    async def js_dumps(
+        self, obj_name: str, return_by_value: Literal[False] | None
+    ) -> typing.Tuple[
+        cdp.runtime.RemoteObject, cdp.runtime.ExceptionDetails | None
+    ]: ...
+
+    @overload
+    async def js_dumps(
+        self, obj_name: str, return_by_value: Optional[bool] = ...
+    ) -> (
+        JsonValue
+        | typing.Tuple[cdp.runtime.RemoteObject, cdp.runtime.ExceptionDetails | None]
+    ): ...
 
     async def js_dumps(
         self, obj_name: str, return_by_value: Optional[bool] = True
     ) -> (
-        Any
+        JsonValue
         | typing.Tuple[cdp.runtime.RemoteObject, cdp.runtime.ExceptionDetails | None]
     ):
         """
@@ -1157,7 +1182,7 @@ class Tab(Connection):
         if exception_details:
             raise ProtocolException(exception_details)
         if return_by_value:
-            return remote_object.value
+            return cast(JsonValue, remote_object.value)
         else:
             # TODO Why not remote_object.deep_serialized_value.value?
             return remote_object, exception_details
@@ -2077,11 +2102,12 @@ class Tab(Connection):
         :rtype:
         """
         if not user_agent:
-            user_agent = await self.evaluate("navigator.userAgent")
-            if not user_agent:
+            existing_ua = await self.evaluate("navigator.userAgent")
+            if not isinstance(existing_ua, str) or not existing_ua:
                 raise ValueError(
                     "Could not read existing user agent from navigator object"
                 )
+            user_agent = existing_ua
 
         await self.send(
             cdp.network.set_user_agent_override(

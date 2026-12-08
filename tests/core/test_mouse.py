@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, cast
 
 import zendriver as zd
 from tests.sample_data import sample_file
@@ -13,7 +13,8 @@ async def open_mouse_events_page(browser: zd.Browser) -> zd.Tab:
 async def get_mouse_events(tab: zd.Tab) -> list[dict[str, Any]]:
     events = await tab.evaluate("window.mouseEvents")
     assert isinstance(events, list)
-    return events
+    assert all(isinstance(event, dict) for event in events)
+    return cast(list[dict[str, Any]], events)
 
 
 def get_event_types(events: list[dict[str, Any]]) -> list[str]:
