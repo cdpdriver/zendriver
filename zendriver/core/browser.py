@@ -847,7 +847,7 @@ class Browser:
         if self._process_stderr is not None:
             self._process_stderr.stop_buffering()
 
-        self.connection = Connection(str(self.info.webSocketDebuggerUrl), _owner=self)
+        self.connection = Connection(self.info.webSocketDebuggerUrl, _owner=self)
 
         if self.config.autodiscover_targets:
             logger.info("enabling autodiscover targets")

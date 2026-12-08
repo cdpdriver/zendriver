@@ -260,7 +260,7 @@ class Element:
                 # the html element, so forward it
                 self.attrs[key] = value
 
-    def __getitem__(self, item: str) -> object:
+    def __getitem__(self, item: str) -> typing.Any:
         # we probably deal with an attribute of
         # the html element, so forward it
         return self.attrs.get(item, None)
@@ -471,7 +471,7 @@ class Element:
         :return:
         :rtype:
         """
-        return self.apply(f"(e) => e['{js_method}']()")
+        return self.apply(f"(e) => e[{json.dumps(js_method)}]()")
 
     @typing.overload
     async def apply(
@@ -521,12 +521,12 @@ class Element:
         :return:
         :rtype:
         """
+        from .connection import ProtocolException
+
         self._remote_object = await self._tab.send(
             cdp.dom.resolve_node(backend_node_id=self.backend_node_id)
         )
-        result: typing.Tuple[
-            cdp.runtime.RemoteObject, cdp.runtime.ExceptionDetails | None
-        ] = await self._tab.send(
+        remote_object, exception_details = await self._tab.send(
             cdp.runtime.call_function_on(
                 js_function,
                 object_id=self._remote_object.object_id,
@@ -538,11 +538,11 @@ class Element:
                 await_promise=await_promise,
             )
         )
-        if result and result[0]:
-            if return_by_value:
-                return typing.cast(JsonValue, result[0].value)
-            return result[0]
-        return None
+        if exception_details:
+            raise ProtocolException(exception_details)
+        if return_by_value:
+            return typing.cast(JsonValue, remote_object.value)
+        return remote_object
 
     async def get_position(self, abs: bool = False) -> Position | None:
         if not self._remote_object or not self.parent or not self.object_id:
@@ -686,7 +686,8 @@ class Element:
         await self.apply(
             """
                 (el) => {
-                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '');
+                    const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, '');
                     el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true }));
                 }
             """
@@ -704,7 +705,8 @@ class Element:
             """
                 async function clearByDeleting(n, d = 50) {
                     n.focus();
-                    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    const prototype = n instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                    const nativeSetter = Object.getOwnPropertyDescriptor(prototype, 'value').set;
                     while (n.value.length > 0) {
                         // Place cursor at end before each keydown. Using Backspace (keyCode 8)
                         // from the end is more reliable than Delete at position 0, which can

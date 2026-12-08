@@ -8,7 +8,7 @@ __logger__ = logging.getLogger(__name__)
 
 __all__ = ["cdict", "ContraDict"]
 
-from typing import Any, cast
+from typing import Any
 
 
 class ContraDict(dict[str, Any]):
@@ -49,13 +49,13 @@ class ContraDict(dict[str, Any]):
     def __setattr__(self, key: str, value: Any) -> None:
         super().__setitem__(key, _wrap(self.__class__, value))
 
-    def __getattribute__(self, attribute: str) -> object:
+    def __getattribute__(self, attribute: str) -> Any:
         if attribute in self:
             return self[attribute]
         if not _check_key(attribute, self, True, silent=True):
-            return cast(object, getattr(super(), attribute))
+            return getattr(super(), attribute)
 
-        return cast(object, object.__getattribute__(self, attribute))
+        return object.__getattribute__(self, attribute)
 
 
 def _wrap(cls: Any, v: Any) -> Any:

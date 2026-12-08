@@ -19,7 +19,6 @@ from typing import (
     Optional,
     TypeVar,
     Union,
-    cast,
 )
 
 import websockets
@@ -33,6 +32,7 @@ if TYPE_CHECKING:
 
 
 T = TypeVar("T")
+ConnectionT = TypeVar("ConnectionT", bound="Connection")
 
 GLOBAL_DELAY = 0.005
 MAX_SIZE: int = 2**28
@@ -571,7 +571,7 @@ class Connection(metaclass=CantTouchThis):
         """
         asyncio.ensure_future(self.send(cdp_obj))
 
-    async def wait(self, t: int | float | None = None) -> None:
+    async def wait(self: ConnectionT, t: int | float | None = None) -> ConnectionT:
         """
         waits until the event listener reports idle (no new events received in certain timespan).
         when `t` is provided, ensures waiting for `t` seconds, no matter what.
@@ -597,10 +597,11 @@ class Connection(metaclass=CantTouchThis):
             if isinstance(t, (int, float)):
                 # explicit time is given, which is now passed
                 # so bail out early
-                return
+                return self
         except AttributeError:
             # no listener created yet
             pass
+        return self
 
     async def __aenter__(self) -> "Connection":
         """:meta private:"""
@@ -614,7 +615,7 @@ class Connection(metaclass=CantTouchThis):
         if exc_type and exc_val:
             raise exc_type(exc_val)
 
-    def __await__(self) -> Generator[Any, None, None]:
+    def __await__(self: ConnectionT) -> Generator[Any, None, ConnectionT]:
         """
         updates targets and wait for event listener to report idle.
         idle is reported when no new events are received for the duration of 1 second
@@ -720,11 +721,7 @@ class Connection(metaclass=CantTouchThis):
                     logger.debug("registered %s", domain_mod)
                     self.enabled_domains.append(domain_mod)
 
-                    enable_fn = cast(
-                        Callable[[], Generator[dict[str, Any], dict[str, Any], object]],
-                        getattr(domain_mod, "enable"),
-                    )
-                    await self.send(enable_fn(), _is_update=True)
+                    await self.send(domain_mod.enable(), _is_update=True)
 
                 except:  # noqa - as broad as possible, we don't want an error before the "actual" request is sent
                     logger.debug("", exc_info=True)

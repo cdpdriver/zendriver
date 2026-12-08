@@ -1,7 +1,9 @@
-from __future__ import annotations
+from typing import TYPE_CHECKING, Any, Dict, List, TypeAlias, Union
 
-from typing import TypeAlias
-
-JsonValue: TypeAlias = (
-    "str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]"
-)
+if TYPE_CHECKING:
+    # runtime introspection cannot resolve a recursive alias without TypeAliasType
+    JsonValue: TypeAlias = Union[
+        str, int, float, bool, None, List["JsonValue"], Dict[str, "JsonValue"]
+    ]
+else:
+    JsonValue = Union[str, int, float, bool, None, List[Any], Dict[str, Any]]

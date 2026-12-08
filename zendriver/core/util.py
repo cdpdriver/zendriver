@@ -305,7 +305,7 @@ async def html_from_tree(
 
 def compare_target_info(
     info1: cdp.target.TargetInfo | None, info2: cdp.target.TargetInfo
-) -> List[typing.Tuple[str, object, object]]:
+) -> List[typing.Tuple[str, typing.Any, typing.Any]]:
     """
     when logging mode is set to debug, browser object will log when target info
     is changed. To provide more meaningful log messages, this function is called to
