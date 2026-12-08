@@ -11,20 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix `Element.clear_input()` and `Element.clear_input_by_deleting()` not clearing `<textarea>` elements @stephanlensky
 - Fix calling an element with a method name containing a quote, such as `element("x'y")`, producing invalid JavaScript @stephanlensky
-- Fix connecting to an existing browser on another host, such as `Config(host="host.docker.internal", port=9222)` from inside a Docker container, by connecting to the configured host and port instead of the websocket address reported by the browser, and by sending a `localhost` Host header, which the browser requires, when the host is a host name @stephanlensky
-- Fix `Element.send_keys()` raising `ProtocolException: Invalid 'text' parameter` for emojis made of several code points, such as skin tones, flags and family emojis, by splitting them across several `char` events @stephanlensky
+- Fix connecting to an existing browser by host name, such as `host.docker.internal` from inside a Docker container @stephanlensky
+- Fix `Element.send_keys()` failing on emojis made of several code points, such as flags and skin tones @stephanlensky
 
 ### Added
 
 - Export a `JsonValue` type alias from `zendriver` for the JSON values returned by `Tab.evaluate()` and `Element.apply()` @I1Kuz @stephanlensky
-- Add an optional `timeout` keyword argument to `Connection.send()` and `Tab.send()` that raises `asyncio.TimeoutError` when Chrome does not respond to a command in time, instead of waiting forever. Commands that time out or are cancelled are no longer left pending, and a late response to them is ignored @stephanlensky
+- Add an optional `timeout` argument to `Connection.send()` and `Tab.send()` @stephanlensky
 
 ### Changed
 
-- `Tab.evaluate()`, `Tab.js_dumps()`, `Element.apply()`, calling an element, and `HTTPApi.get()` and `HTTPApi.post()` are now annotated to return `JsonValue` instead of `Any`, so strict type checkers no longer see `Any`. This only changes type annotations, but type-checked code that uses these results directly, such as `title: str = await tab.evaluate("document.title")`, must now narrow them first with `isinstance()` or `typing.cast()` @I1Kuz @stephanlensky
+- `Tab.evaluate()`, `Tab.js_dumps()`, `Element.apply()` and `HTTPApi` methods are now annotated to return `JsonValue` instead of `Any`. Type-checked code may need to narrow results with `isinstance()` or `typing.cast()` @I1Kuz @stephanlensky
 - Awaiting a `Tab` or `Connection` and `Connection.wait()` now return the tab or connection itself instead of `None`, and awaiting an `Element` is annotated to return the `Element` @I1Kuz @stephanlensky
 - `Element.apply()` and calling an element now raise `ProtocolException` when the JavaScript function throws, like `Tab.evaluate()`, instead of returning the thrown value @stephanlensky
-- `Element.send_keys()` now types text as `keyDown`/`keyUp` key presses instead of `char` events, so the page's `keydown` and `keyup` listeners fire: `\n` (or `\r\n`) presses Enter and `\t` presses Tab, moving focus like a real Tab key. Characters without a key, such as emojis and non-ASCII letters, are still sent as `char` events. The previous behavior is available with `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
+- `Element.send_keys()` now sends `keyDown`/`keyUp` events instead of `char` events, so key listeners fire and `\n` presses Enter. `\t` now moves focus. For the old behavior, use `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
 
 ### Removed
 
