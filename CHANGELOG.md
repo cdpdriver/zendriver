@@ -9,24 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix `Element.clear_input()` and `Element.clear_input_by_deleting()` not clearing `<textarea>` elements @stephanlensky
-- Fix calling an element with a method name containing a quote, such as `element("x'y")`, producing invalid JavaScript @stephanlensky
 - Fix connecting to an existing browser by host name, such as `host.docker.internal` from inside a Docker container @stephanlensky
 - Fix `Element.send_keys()` failing on emojis made of several code points, such as flags and skin tones @stephanlensky
 
 ### Added
 
-- Export a `JsonValue` type alias from `zendriver` for the JSON values returned by `Tab.evaluate()` and `Element.apply()` @I1Kuz @stephanlensky
 - Add an optional `timeout` argument to `Connection.send()` and `Tab.send()` @stephanlensky
+
+### Changed
+
+- `Element.send_keys()` now sends `keyDown`/`keyUp` events instead of `char` events, so key listeners fire and `\n` presses Enter. `\t` now moves focus. For the old behavior, use `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
+
+### Removed
+
+## [0.19.0] - 2026-12-07
+
+### Fixed
+
+- Fix `Element.clear_input()` and `Element.clear_input_by_deleting()` not clearing `<textarea>` elements @stephanlensky
+- Fix calling an element with a method name containing a quote, such as `element("x'y")`, producing invalid JavaScript @stephanlensky
+
+### Added
+
+- Export a `JsonValue` type alias from `zendriver` for the JSON values returned by `Tab.evaluate()` and `Element.apply()` @I1Kuz @stephanlensky
 
 ### Changed
 
 - `Tab.evaluate()`, `Tab.js_dumps()`, `Element.apply()` and `HTTPApi` methods are now annotated to return `JsonValue` instead of `Any`. Type-checked code may need to narrow results with `isinstance()` or `typing.cast()` @I1Kuz @stephanlensky
 - Awaiting a `Tab` or `Connection` and `Connection.wait()` now return the tab or connection itself instead of `None`, and awaiting an `Element` is annotated to return the `Element` @I1Kuz @stephanlensky
 - `Element.apply()` and calling an element now raise `ProtocolException` when the JavaScript function throws, like `Tab.evaluate()`, instead of returning the thrown value @stephanlensky
-- `Element.send_keys()` now sends `keyDown`/`keyUp` events instead of `char` events, so key listeners fire and `\n` presses Enter. `\t` now moves focus. For the old behavior, use `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
-
-### Removed
 
 ## [0.18.1] - 2026-12-05
 
