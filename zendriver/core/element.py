@@ -744,6 +744,10 @@ class Element:
         """
         send text to an input field, or any other html element.
 
+        text is typed as keyDown/keyUp key presses, so the page's keydown and keyup
+        listeners fire (for example, \\n presses Enter). characters without a key
+        on a US keyboard layout (such as emojis or non-ASCII letters) are sent as char events.
+
         hint, if you ever get stuck where using py:meth:`~click`
         does not work, sending the keystroke \\n or \\r\\n or a spacebar work wonders!
         :param text: text to send
@@ -752,7 +756,7 @@ class Element:
         await self.apply("(elem) => elem.focus()")
         cluster_list: typing.List[KeyEvents.Payload]
         if isinstance(text, str):
-            cluster_list = KeyEvents.from_text(text, KeyPressEvent.CHAR)
+            cluster_list = KeyEvents.from_text(text, KeyPressEvent.DOWN_AND_UP)
         elif isinstance(text, SpecialKeys):
             cluster_list = KeyEvents(text).to_cdp_events(KeyPressEvent.DOWN_AND_UP)
         else:

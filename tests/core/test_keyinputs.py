@@ -1,7 +1,7 @@
 import zendriver as zd
 
 from tests.sample_data import sample_file
-from zendriver import SpecialKeys, KeyModifiers, KeyEvents
+from zendriver import JsonValue, KeyEvents, KeyModifiers, KeyPressEvent, SpecialKeys
 
 
 async def test_visible_events(browser: zd.Browser) -> None:
@@ -72,3 +72,82 @@ async def test_escape_key_popup(browser: zd.Browser) -> None:
     assert (
         status_check.text == "popUp is CLOSED - Click button to open again"
     ), "Popup did not close correctly"
+
+
+async def open_key_events_page(browser: zd.Browser) -> zd.Tab:
+    tab = await browser.get(sample_file("key_events.html"))
+    # the page registers its listeners in a script at the end of the body
+    await tab.wait_for_ready_state("complete")
+    return tab
+
+
+async def get_key_events(tab: zd.Tab, event_type: str) -> JsonValue:
+    return await tab.evaluate(
+        f"window.keyEvents.filter((e) => e.type === '{event_type}' && e.key !== 'Shift').map((e) => e.key)"
+    )
+
+
+async def test_send_keys_fires_key_listeners(browser: zd.Browser) -> None:
+    tab = await open_key_events_page(browser)
+    input_element = await tab.select("#input")
+
+    await input_element.send_keys("aB1 !")
+
+    assert await tab.evaluate("document.getElementById('input').value") == "aB1 !"
+    assert await tab.evaluate("window.inputEventCount") == 5
+    assert await get_key_events(tab, "keydown") == ["a", "B", "1", " ", "!"]
+    assert (
+        await tab.evaluate(
+            "window.keyEvents.filter((e) => e.type === 'keyup' && e.key !== 'Shift').length"
+        )
+        == 5
+    )
+    assert (
+        await tab.evaluate("window.keyEvents.find((e) => e.key === ' ').code")
+        == "Space"
+    )
+
+
+async def test_send_keys_newline_presses_enter(browser: zd.Browser) -> None:
+    tab = await open_key_events_page(browser)
+    textarea = await tab.select("#textarea")
+
+    await textarea.send_keys("a\nb\r\nc")
+
+    assert await tab.evaluate("document.getElementById('textarea').value") == "a\nb\nc"
+    assert await tab.evaluate("window.inputEventCount") == 5
+    assert await get_key_events(tab, "keydown") == ["a", "Enter", "b", "Enter", "c"]
+    assert await get_key_events(tab, "keyup") == ["a", "Enter", "b", "Enter", "c"]
+
+
+async def test_send_keys_enter_in_input(browser: zd.Browser) -> None:
+    tab = await open_key_events_page(browser)
+    input_element = await tab.select("#input")
+
+    await input_element.send_keys("\n")
+
+    assert await tab.evaluate("document.getElementById('input').value") == ""
+    assert await tab.evaluate(
+        "window.keyEvents.map((e) => `${e.type}:${e.key}:${e.code}`)"
+    ) == ["keydown:Enter:Enter", "keyup:Enter:Enter"]
+
+
+async def test_send_keys_non_ascii(browser: zd.Browser) -> None:
+    tab = await open_key_events_page(browser)
+    input_element = await tab.select("#input")
+    text = "héllo 日本 ²👍"
+
+    await input_element.send_keys(text)
+
+    assert await tab.evaluate("document.getElementById('input').value") == text
+    assert await tab.evaluate("window.inputEventCount") == len(text)
+    assert await get_key_events(tab, "keydown") == ["h", "l", "l", "o", " ", " "]
+
+
+def test_from_text_carriage_return_newline_is_one_enter() -> None:
+    payloads = KeyEvents.from_text("\r\n", KeyPressEvent.DOWN_AND_UP)
+
+    assert [(p["type_"], p["code"]) for p in payloads] == [
+        ("keyDown", "Enter"),
+        ("keyUp", "Enter"),
+    ]

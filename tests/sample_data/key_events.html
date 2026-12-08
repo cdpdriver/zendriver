@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Key Events</title>
+</head>
+<body>
+  <input id="input" type="text">
+  <textarea id="textarea"></textarea>
+  <script>
+    window.keyEvents = [];
+    window.inputEventCount = 0;
+    for (const element of document.querySelectorAll("input, textarea")) {
+      for (const type of ["keydown", "keyup"]) {
+        element.addEventListener(type, (event) => {
+          window.keyEvents.push({ type: event.type, key: event.key, code: event.code });
+        });
+      }
+      element.addEventListener("input", () => {
+        window.inputEventCount++;
+      });
+    }
+  </script>
+</body>
+</html>
