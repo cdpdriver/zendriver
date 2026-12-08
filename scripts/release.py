@@ -1,8 +1,6 @@
 #!/usr/bin/env -S uv run
 # /// script
-# dependencies = [
-#   "requests"
-# ]
+# dependencies = []
 # ///
 """
 Generate and publish a new release of the project.
@@ -19,7 +17,7 @@ This script will:
 - Commit changes to pyproject.toml, uv.lock, zendriver/_version.py, and CHANGELOG.md
 - Create a git tag for the new version, and push it together with the commit
   (the push is atomic, so the tag is only pushed if main is pushed too)
-- Create a new release on GitHub ($GITHUB_TOKEN environment variable must be set)
+- Create a new release on GitHub (the GitHub CLI must be logged in)
 
 Usage:
     uv run python release.py [--patch | --minor | --major] [--dryrun] [--yes]
@@ -32,9 +30,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-
-# installed via inline script metadata, but mypy doesn't know that
-import requests
 
 REPO_ROOT = Path(__file__).parent.parent
 
@@ -108,12 +103,10 @@ def ensure_up_to_date_with_remote() -> None:
         sys.exit(1)
 
 
-def ensure_github_token() -> str:
-    github_token = os.environ.get("CDPDRIVER_GITHUB_TOKEN")
-    if not github_token:
-        print("Error: $CDPDRIVER_GITHUB_TOKEN environment variable must be set")
+def ensure_github_auth() -> None:
+    if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
+        print("Error: GitHub CLI is not logged in, please run `gh auth login`")
         sys.exit(1)
-    return github_token
 
 
 def get_current_version() -> str:
@@ -254,14 +247,23 @@ def create_github_release(new_version: str, body: str, dryrun: bool) -> None:
         print(f"Would create a new release on GitHub for tag {new_version}")
         return
 
-    github_token = ensure_github_token()
-
-    response = requests.post(
-        f"https://api.github.com/repos/{GITHUB_REPO_SLUG}/releases",
-        headers={"Authorization": f"token {github_token}"},
-        json={"tag_name": f"v{new_version}", "name": f"v{new_version}", "body": body},
+    subprocess.run(
+        [
+            "gh",
+            "release",
+            "create",
+            f"v{new_version}",
+            "--repo",
+            GITHUB_REPO_SLUG,
+            "--title",
+            f"v{new_version}",
+            "--notes-file",
+            "-",
+            "--verify-tag",
+        ],
+        input=body.encode(),
+        check=True,
     )
-    response.raise_for_status()
 
 
 def parse_args() -> argparse.Namespace:
@@ -309,7 +311,7 @@ def main() -> None:
     if not args.dryrun:
         ensure_clean_working_directory()
         ensure_on_main_branch()
-        ensure_github_token()
+        ensure_github_auth()
     ensure_up_to_date_with_remote()
     if args.dryrun:
         print("Running in dry-run mode, no changes will be made to the repository")
