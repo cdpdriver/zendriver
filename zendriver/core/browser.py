@@ -385,13 +385,12 @@ class Browser:
 
                 if logger.getEffectiveLevel() <= 10:
                     changes = util.compare_target_info(current_target, target_info)
-                    changes_string = ""
-                    for change in changes:
-                        key, old, new = change
-                        changes_string += f"\n{key}: {old} => {new}\n"
                     logger.debug(
-                        "target #%d has changed: %s"
-                        % (self.targets.index(current_tab), changes_string)
+                        "target %s changed: %s",
+                        target_info.target_id,
+                        ", ".join(
+                            f"{key}: {old!r} => {new!r}" for key, old, new in changes
+                        ),
                     )
 
                 current_tab.target = target_info
@@ -405,7 +404,7 @@ class Browser:
                 self.targets.append(new_target)
                 self._unlisted_target_ids.add(target_info.target_id)
 
-                logger.debug("target #%d created => %s", len(self.targets), new_target)
+                logger.debug("target created: %s", new_target)
 
             elif isinstance(event, cdp.target.TargetDestroyed):
                 self._unlisted_target_ids.discard(event.target_id)
@@ -414,10 +413,7 @@ class Browser:
                 )
                 if current_tab is None:
                     return
-                logger.debug(
-                    "target removed. id # %d => %s"
-                    % (self.targets.index(current_tab), current_tab)
-                )
+                logger.debug("target destroyed: %s", current_tab)
                 self.targets.remove(current_tab)
 
     async def _adopt_target(self, target_info: cdp.target.TargetInfo) -> Connection:
@@ -432,12 +428,15 @@ class Browser:
             new_target = self._create_tab(target_info)
             self.targets.append(new_target)
             self._unlisted_target_ids.add(target_info.target_id)
-            logger.debug("target #%d adopted => %s", len(self.targets), new_target)
+            logger.debug("target adopted: %s", new_target)
             return new_target
 
     async def _remove_target(self, target_id: cdp.target.TargetID) -> None:
         async with self._update_target_info_mutex:
             self._unlisted_target_ids.discard(target_id)
+            for target in self.targets:
+                if target.target_id == target_id:
+                    logger.debug("target removed: %s", target)
             self.targets[:] = [t for t in self.targets if t.target_id != target_id]
 
     async def get(
@@ -1067,10 +1066,12 @@ class Browser:
             targets = await self._get_targets()
             target_ids = {t.target_id for t in targets}
             self._unlisted_target_ids -= target_ids
+            known_target_ids = target_ids | self._unlisted_target_ids
+            for target in self.targets:
+                if target.target_id not in known_target_ids:
+                    logger.debug("target no longer listed by Chrome: %s", target)
             self.targets[:] = [
-                t
-                for t in self.targets
-                if t.target_id in target_ids or t.target_id in self._unlisted_target_ids
+                t for t in self.targets if t.target_id in known_target_ids
             ]
             for t in targets:
                 for existing_tab in self.targets:
