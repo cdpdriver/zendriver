@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+### Added
+
+### Changed
+
+### Removed
+
+## [0.20.0] - 2026-12-07
+
+### Fixed
+
 - Fix connecting to an existing browser by host name, such as `host.docker.internal` from inside a Docker container @stephanlensky
 - Fix `Element.send_keys()` failing on emojis made of several code points, such as flags and skin tones @stephanlensky
 
@@ -18,9 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `Element.send_keys()` now sends `keyDown`/`keyUp` events instead of `char` events, so key listeners fire and `\n` presses Enter. `\t` now moves focus. For the old behavior, use `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
-
-### Removed
+- `Element.send_keys()` now sends `keyDown`/`keyUp` events instead of `char` events, so key listeners fire and `
+` presses Enter. `	` now moves focus. For the old behavior, use `send_keys(KeyEvents.from_text(text, KeyPressEvent.CHAR))` @stephanlensky
 
 ## [0.19.0] - 2026-12-07
 
