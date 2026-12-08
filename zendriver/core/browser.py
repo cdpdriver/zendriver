@@ -302,7 +302,8 @@ class Browser:
         if not self.info:
             raise RuntimeError("Browser not yet started. use await browser.start()")
 
-        return str(self.info.webSocketDebuggerUrl)
+        url = urllib.parse.urlsplit(str(self.info.webSocketDebuggerUrl))
+        return url._replace(netloc=f"{self.config.host}:{self.config.port}").geturl()
 
     @property
     def main_tab(self) -> tab.Tab | None:
@@ -846,7 +847,7 @@ class Browser:
         if self._process_stderr is not None:
             self._process_stderr.stop_buffering()
 
-        self.connection = Connection(self.info.webSocketDebuggerUrl, _owner=self)
+        self.connection = Connection(self.websocket_url, _owner=self)
 
         if self.config.autodiscover_targets:
             logger.info("enabling autodiscover targets")
@@ -1373,6 +1374,11 @@ class HTTPApi:
     def __init__(self, addr: Tuple[str, int]):
         self.host, self.port = addr
         self.api = "http://%s:%d" % (self.host, self.port)
+        self.headers = (
+            {}
+            if util.is_ip_or_localhost(self.host)
+            else {"Host": f"localhost:{self.port}"}
+        )
 
     async def get(self, endpoint: str) -> JsonValue:
         return await self._request(endpoint)
@@ -1390,7 +1396,7 @@ class HTTPApi:
             raise ValueError("get requests cannot contain data")
         if not url:
             url = self.api + endpoint
-        request = urllib.request.Request(url)
+        request = urllib.request.Request(url, headers=self.headers)
         request.method = method
         request.data = None
         if data:
