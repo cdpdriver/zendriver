@@ -634,6 +634,8 @@ class Connection(metaclass=CantTouchThis):
         self,
         cdp_obj: Generator[dict[str, Any], dict[str, Any], T],
         _is_update: bool = False,
+        *,
+        timeout: float | None = None,
     ) -> T:
         """
         send a protocol command. the commands are made using any of the cdp.<domain>.<method>()'s
@@ -644,8 +646,25 @@ class Connection(metaclass=CantTouchThis):
         :param _is_update: internal flag
             prevents infinite loop by skipping the registeration of handlers
             when multiple calls to connection.send() are made
+
+        :param timeout: how long to wait for the command to complete, in seconds,
+            before raising :py:obj:`asyncio.TimeoutError`. waits indefinitely when None
         :return:
         """
+        tx = Transaction(cdp_obj)
+        try:
+            return await asyncio.wait_for(self._send(tx, _is_update), timeout)
+        except asyncio.TimeoutError as e:
+            if timeout is None:
+                raise
+            raise asyncio.TimeoutError(
+                f"command {tx.method} got no response within {timeout} seconds"
+            ) from e
+        finally:
+            if tx.id is not None:
+                self.mapper.pop(tx.id, None)
+
+    async def _send(self, tx: Transaction[T], is_update: bool) -> T:
         await self.aopen()
         if self.websocket is None:
             raise ProtocolException("connection was closed")
@@ -659,12 +678,11 @@ class Connection(metaclass=CantTouchThis):
         if not self.listener or not self.listener.running:
             self.listener = Listener(self)
 
-        tx = Transaction(cdp_obj)
         tx.connection = self
         tx.id = self._next_message_id()
         self.mapper.update({tx.id: tx})
 
-        if not _is_update:
+        if not is_update:
             domain_name, _, action = tx.method.partition(".")
             if action == "enable":
                 self._update_manual_domain(domain_name, action)
@@ -723,6 +741,10 @@ class Connection(metaclass=CantTouchThis):
 
                     await self.send(domain_mod.enable(), _is_update=True)
 
+                except asyncio.CancelledError:
+                    if domain_mod in self.enabled_domains:
+                        self.enabled_domains.remove(domain_mod)
+                    raise
                 except:  # noqa - as broad as possible, we don't want an error before the "actual" request is sent
                     logger.debug("", exc_info=True)
                     try:
