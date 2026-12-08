@@ -514,6 +514,35 @@ async def test_pending_commands_fail_when_connection_is_closed(
         process.resume()
 
 
+async def test_send_timeout_when_browser_does_not_respond(
+    browser: zd.Browser,
+) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    assert browser.connection is not None
+    assert browser._process_pid is not None
+
+    browser_pending = set(browser.connection.mapper)
+    tab_pending = set(tab.mapper)
+    process = Process(browser._process_pid)
+    process.suspend()
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await browser.connection.send(cdp.browser.get_version(), timeout=0.5)
+        with pytest.raises(asyncio.TimeoutError):
+            await tab.send(cdp.page.get_frame_tree(), timeout=0.5)
+        assert set(browser.connection.mapper) <= browser_pending
+        assert set(tab.mapper) <= tab_pending
+    finally:
+        process.resume()
+
+    _, product, *_ = await asyncio.wait_for(
+        browser.connection.send(cdp.browser.get_version()), timeout=10
+    )
+    frame_tree = await asyncio.wait_for(tab.send(cdp.page.get_frame_tree()), timeout=10)
+    assert product
+    assert frame_tree.frame.url == sample_file("groceries.html")
+
+
 async def test_get_tab_matches_url_and_title(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
     await tab.wait_for_ready_state("complete")

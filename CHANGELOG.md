@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Export a `JsonValue` type alias from `zendriver` for the JSON values returned by `Tab.evaluate()` and `Element.apply()` @I1Kuz @stephanlensky
+- Add an optional `timeout` keyword argument to `Connection.send()` and `Tab.send()` that raises `asyncio.TimeoutError` when Chrome does not respond to a command in time, instead of waiting forever. Commands that time out or are cancelled are no longer left pending, and a late response to them is ignored @stephanlensky
 
 ### Changed
 
