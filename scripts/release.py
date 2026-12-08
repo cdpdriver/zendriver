@@ -16,8 +16,9 @@ This script will:
 - Run `uv sync` to update the lock file
 - Update CHANGELOG.md, creating a new section for the release and moving unreleased changes there
   (any text between the [Unreleased] header and the ### Fixed header is kept as a note for the release)
-- Commit and push changes to pyproject.toml, uv.lock, zendriver/_version.py, and CHANGELOG.md
-- Create and push a git tag for the new version
+- Commit changes to pyproject.toml, uv.lock, zendriver/_version.py, and CHANGELOG.md
+- Create a git tag for the new version, and push it together with the commit
+  (the push is atomic, so the tag is only pushed if main is pushed too)
 - Create a new release on GitHub ($GITHUB_TOKEN environment variable must be set)
 
 Usage:
@@ -85,6 +86,25 @@ def ensure_on_main_branch() -> None:
     )
     if current_branch != "main":
         print("Error: Not on the main branch")
+        sys.exit(1)
+
+
+def ensure_up_to_date_with_remote() -> None:
+    subprocess.run(["git", "fetch", "origin", "main"], check=True)
+    local_commit = (
+        subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, check=True)
+        .stdout.decode()
+        .strip()
+    )
+    remote_commit = (
+        subprocess.run(
+            ["git", "rev-parse", "origin/main"], capture_output=True, check=True
+        )
+        .stdout.decode()
+        .strip()
+    )
+    if local_commit != remote_commit:
+        print("Error: Local main does not match origin/main, please pull or push first")
         sys.exit(1)
 
 
@@ -193,9 +213,9 @@ def show_diff() -> None:
     subprocess.run(["git", "diff", "--color"])
 
 
-def commit_and_push_changes(new_version: str, dryrun: bool) -> None:
+def commit_changes(new_version: str, dryrun: bool) -> None:
     if dryrun:
-        print("Would commit and push changes to the repository")
+        print("Would commit changes to the repository")
         return
 
     files_to_add = [
@@ -204,19 +224,29 @@ def commit_and_push_changes(new_version: str, dryrun: bool) -> None:
         "CHANGELOG.md",
         "zendriver/_version.py",
     ]
-    subprocess.run(["git", "add"] + files_to_add)
-    subprocess.run(["git", "commit", "-m", f"Bump version to {new_version}"])
+    subprocess.run(["git", "add"] + files_to_add, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", f"Bump version to {new_version}"], check=True
+    )
     ensure_clean_working_directory("Error: Working directory is not clean after commit")
-    subprocess.run(["git", "push"])
 
 
-def create_and_push_tag(new_version: str, dryrun: bool) -> None:
+def create_tag(new_version: str, dryrun: bool) -> None:
     if dryrun:
-        print(f"Would create and push tag: v{new_version}")
+        print(f"Would create tag: v{new_version}")
         return
 
-    subprocess.run(["git", "tag", f"v{new_version}"])
-    subprocess.run(["git", "push", "--tags"])
+    subprocess.run(["git", "tag", f"v{new_version}"], check=True)
+
+
+def push_commit_and_tag(new_version: str, dryrun: bool) -> None:
+    if dryrun:
+        print(f"Would push main and tag v{new_version}")
+        return
+
+    subprocess.run(
+        ["git", "push", "--atomic", "origin", "main", f"v{new_version}"], check=True
+    )
 
 
 def create_github_release(new_version: str, body: str, dryrun: bool) -> None:
@@ -275,6 +305,7 @@ def main() -> None:
         ensure_clean_working_directory()
         ensure_on_main_branch()
         ensure_github_token()
+    ensure_up_to_date_with_remote()
     if args.dryrun:
         print("Running in dry-run mode, no changes will be made to the repository")
 
@@ -296,8 +327,9 @@ def main() -> None:
         print("Aborting!")
         sys.exit(1)
 
-    commit_and_push_changes(new_version, args.dryrun)
-    create_and_push_tag(new_version, args.dryrun)
+    commit_changes(new_version, args.dryrun)
+    create_tag(new_version, args.dryrun)
+    push_commit_and_tag(new_version, args.dryrun)
     create_github_release(new_version, changelog, args.dryrun)
 
 
