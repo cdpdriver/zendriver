@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import http.server
+import logging
 import threading
 import urllib.parse
 from typing import AsyncIterator, Iterator
@@ -9,6 +10,8 @@ import pytest
 
 import zendriver as zd
 from zendriver.core.proxy import ProxyForwarder, UpstreamProxy, pipe
+
+logger = logging.getLogger(__name__)
 
 USERNAME = "user"
 PASSWORD = "p@ss:word"
@@ -136,7 +139,7 @@ def page_url() -> Iterator[str]:
             self.wfile.write(data)
 
         def log_message(self, format: str, *args: object) -> None:
-            pass
+            logger.debug(format, *args)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -24,6 +24,8 @@ from zendriver import cdp
 from zendriver.core import util
 from zendriver.core.connection import ProtocolException
 
+logger = logging.getLogger(__name__)
+
 # these tests exercise the browser lifecycle (e.g. stopping it)
 pytestmark = pytest.mark.fresh_browser
 
@@ -64,7 +66,7 @@ async def test_process_stderr_keeps_end_of_large_output_without_blocking() -> No
     )
     process = start_python_process(script)
     assert process.stderr is not None
-    stderr = util._ProcessStderr(process.stderr, logging.getLogger(__name__))
+    stderr = util._ProcessStderr(process.stderr, logger)
     try:
         returncode = await asyncio.to_thread(process.wait, 5)
         captured = await stderr.get_text(timeout=5)
@@ -88,7 +90,7 @@ async def test_process_stderr_returns_output_from_running_process() -> None:
     )
     process = start_python_process(script)
     assert process.stderr is not None
-    stderr = util._ProcessStderr(process.stderr, logging.getLogger(__name__))
+    stderr = util._ProcessStderr(process.stderr, logger)
     try:
         text = ""
         for _ in range(50):
@@ -111,11 +113,10 @@ async def test_process_stderr_logs_each_line_at_debug_after_buffering_stops(
         "time.sleep(0.05); "
         "sys.stderr.write('warning\\n'); sys.stderr.flush()"
     )
-    output_logger = logging.getLogger(__name__)
     with caplog.at_level("DEBUG", logger=__name__):
         process = start_python_process(script)
         assert process.stderr is not None
-        stderr = util._ProcessStderr(process.stderr, output_logger)
+        stderr = util._ProcessStderr(process.stderr, logger)
         stderr.stop_buffering()
         try:
             returncode = await asyncio.to_thread(process.wait, 5)
@@ -566,7 +567,7 @@ def navigation_edge_case_url() -> Iterator[str]:
             self.wfile.write(body)
 
         def log_message(self, format: str, *args: object) -> None:
-            pass
+            logger.debug(format, *args)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

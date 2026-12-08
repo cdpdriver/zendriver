@@ -1,6 +1,7 @@
 import asyncio
 import http.server
 import json
+import logging
 import re
 import sys
 import threading
@@ -10,6 +11,8 @@ import pytest
 
 import zendriver as zd
 from zendriver.core import browser as browser_module
+
+logger = logging.getLogger(__name__)
 
 EchoServer = tuple[str, list[dict[str, str]]]
 
@@ -76,7 +79,7 @@ def cross_site_iframe_user_agent_url() -> Iterator[str]:
             self.wfile.write(data)
 
         def log_message(self, format: str, *args: object) -> None:
-            pass
+            logger.debug(format, *args)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -107,7 +110,7 @@ def echo_server() -> Iterator[EchoServer]:
             self.wfile.write(body)
 
         def log_message(self, format: str, *args: object) -> None:
-            pass
+            logger.debug(format, *args)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
