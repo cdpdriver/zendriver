@@ -22,7 +22,7 @@ This script will:
 - Create a new release on GitHub ($GITHUB_TOKEN environment variable must be set)
 
 Usage:
-    uv run python release.py [--patch | --minor | --major] [--dry-run]
+    uv run python release.py [--patch | --minor | --major] [--dryrun] [--yes]
 """
 
 import argparse
@@ -288,6 +288,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Perform a dry run, making no changes to the repository",
     )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Release without asking for confirmation after showing the diff",
+    )
     return parser.parse_args()
 
 
@@ -322,10 +327,11 @@ def main() -> None:
     changelog = write_changelog(new_version, args.dryrun)
 
     show_diff()
-    continue_prompt = input("Continue with release? [Y/n]: ")
-    if continue_prompt.lower() not in ("y", "yes", ""):
-        print("Aborting!")
-        sys.exit(1)
+    if not args.yes:
+        continue_prompt = input("Continue with release? [Y/n]: ")
+        if continue_prompt.lower() not in ("y", "yes", ""):
+            print("Aborting!")
+            sys.exit(1)
 
     commit_changes(new_version, args.dryrun)
     create_tag(new_version, args.dryrun)
