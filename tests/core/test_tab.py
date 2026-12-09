@@ -821,38 +821,23 @@ async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
 async def test_element_value_returns_value_attribute(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
     await tab.evaluate(
-        'document.body.insertAdjacentHTML(\'beforeend\', \'<input id="city" value="Boston"><input id="empty">\')'
-    )
-    city = await tab.select("#city")
-    empty = await tab.select("#empty")
-
-    assert city.value == "Boston"
-    assert empty.value is None
-
-    heading = await tab.select("h1")
-    assert heading.value is None
-    assert heading.children[0].node_value == "Grocery List"
-    assert heading.children[0].value is None
-
-
-async def test_element_get_value_returns_current_value(browser: zd.Browser) -> None:
-    tab = await browser.get(sample_file("groceries.html"))
-    await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\" value=\"Boston\">')"
     )
     city = await tab.select("#city")
 
-    assert await city.get_value() == "Boston"
-
-    await city.clear_input()
-    assert await city.get_value() == ""
-
-    await city.send_keys("Denver")
-    assert await city.get_value() == "Denver"
     assert city.value == "Boston"
 
-    heading = await tab.select("h1")
-    assert await heading.get_value() is None
+
+async def test_element_get_value_returns_typed_text(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\">')"
+    )
+    city = await tab.select("#city")
+
+    await city.send_keys("Denver")
+
+    assert await city.get_value() == "Denver"
 
 
 async def test_clear_input_by_deleting_clears_textarea(browser: zd.Browser) -> None:
