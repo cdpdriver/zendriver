@@ -39,6 +39,8 @@ DOM_CONTENT_LOADED_SCRIPT = (
     "document.readyState !== 'loading' || new Promise((resolve) => "
     "document.addEventListener('DOMContentLoaded', () => resolve(true), { once: true }))"
 )
+DOCUMENT_REPLACED_ERROR_CODE = -32000
+DOCUMENT_REPLACED_ERROR_MESSAGE = "Inspected target navigated or closed"
 
 
 def _is_navigation_committed(current_url: str, requested_url: str) -> bool:
@@ -49,6 +51,12 @@ def _is_navigation_committed(current_url: str, requested_url: str) -> bool:
 
 def _target_closed_error(target_id: cdp.target.TargetID | None) -> RuntimeError:
     return RuntimeError(f"Target {target_id} closed before navigation completed")
+
+
+def _is_document_replaced_error(error: ProtocolException) -> bool:
+    return error.code == DOCUMENT_REPLACED_ERROR_CODE and (
+        error.message or ""
+    ).startswith(DOCUMENT_REPLACED_ERROR_MESSAGE)
 
 
 def _get_elapsed(started: float) -> float:
@@ -453,8 +461,10 @@ class Browser:
         waits until the navigation commits and the committed document has been parsed
         (DOMContentLoaded), so its DOM, including ``document.body``, can be used right
         away. subresources such as images and stylesheets may still be loading.
-        downloads and aborted navigations (e.g. HTTP 204) commit no document, so for
-        those it returns without waiting.
+        if the page navigates again before then, for example through a javascript
+        redirect, it waits for the new document instead. downloads and aborted
+        navigations (e.g. HTTP 204) commit no document, so for those it returns
+        without waiting.
 
         :param url: the url to navigate to
         :param new_tab: open new tab
@@ -463,8 +473,10 @@ class Browser:
         :raises asyncio.TimeoutError: when the navigation does not commit, or the
             committed document does not reach DOMContentLoaded, within
             NAVIGATION_TIMEOUT seconds
-        :raises RuntimeError: when a new tab or window closes before its navigation
-            commits, for example because the url is a download
+        :raises RuntimeError: when the tab closes before its navigation completes, for
+            example when a new tab's url is a download
+        :raises ProtocolException: when waiting for DOMContentLoaded fails for any other
+            reason
         """
         if not self.connection:
             raise RuntimeError("Browser not yet started. use await browser.start()")
@@ -664,20 +676,33 @@ class Browser:
 
     async def _wait_for_dom_content_loaded(self, connection: tab.Tab) -> None:
         started = asyncio.get_running_loop().time()
-        try:
-            await asyncio.wait_for(
-                connection.send(
-                    cdp.runtime.evaluate(DOM_CONTENT_LOADED_SCRIPT, await_promise=True)
-                ),
-                NAVIGATION_TIMEOUT,
-            )
-        except ProtocolException as e:
-            logger.debug(
-                "could not wait for DOMContentLoaded of target %s: %s",
-                connection.target_id,
-                e,
-            )
-            return
+
+        async def wait() -> bool:
+            replaced = False
+            while True:
+                try:
+                    await connection.send(
+                        cdp.runtime.evaluate(
+                            DOM_CONTENT_LOADED_SCRIPT, await_promise=True
+                        )
+                    )
+                    return replaced
+                except ProtocolException as e:
+                    if connection.closed:
+                        if connection.target_id is not None:
+                            await self._remove_target(connection.target_id)
+                        raise _target_closed_error(connection.target_id) from e
+                    if not _is_document_replaced_error(e):
+                        raise
+                    logger.debug(
+                        "document of target %s was replaced after %.3fs",
+                        connection.target_id,
+                        _get_elapsed(started),
+                    )
+                    replaced = True
+
+        if await asyncio.wait_for(wait(), NAVIGATION_TIMEOUT):
+            await connection.update_target()
         logger.debug(
             "target %s reached DOMContentLoaded after %.3fs",
             connection.target_id,
