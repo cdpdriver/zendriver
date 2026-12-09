@@ -935,3 +935,41 @@ async def test_element_get_returns_empty_attribute_value(browser: zd.Browser) ->
     button = await tab.select("#download_file")
 
     assert button.get("disabled") == ""
+
+
+async def test_send_raises_error_data(browser: zd.Browser) -> None:
+    tab = browser.main_tab
+    assert tab is not None
+    await tab.send(zd.cdp.web_authn.enable())
+    authenticator_id = await tab.send(
+        zd.cdp.web_authn.add_virtual_authenticator(
+            zd.cdp.web_authn.VirtualAuthenticatorOptions(
+                protocol=zd.cdp.web_authn.AuthenticatorProtocol.CTAP2,
+                transport=zd.cdp.web_authn.AuthenticatorTransport.INTERNAL,
+                has_resident_key=True,
+            )
+        )
+    )
+    credential = zd.cdp.web_authn.Credential(
+        credential_id="AAAA",
+        is_resident_credential=True,
+        private_key="not base64!",
+        sign_count=0,
+        rp_id="example.com",
+        user_handle="AAAA",
+    )
+
+    with pytest.raises(ProtocolException, match="invalid base64"):
+        await tab.send(zd.cdp.web_authn.add_credential(authenticator_id, credential))
+
+
+async def test_send_raises_result_parse_error(browser: zd.Browser) -> None:
+    tab = browser.main_tab
+    assert tab is not None
+
+    def get_missing_field() -> Generator[dict[str, Any], dict[str, Any], Any]:
+        result = yield {"method": "Browser.getVersion", "params": {}}
+        return result["missing"]
+
+    with pytest.raises(KeyError, match="missing"):
+        await tab.send(get_missing_field(), timeout=5)
