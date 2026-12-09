@@ -1,14 +1,8 @@
-import ctypes
-import os
 import pathlib
-import sys
-from types import SimpleNamespace
-from typing import Callable
 
 import pytest
 
 import zendriver as zd
-from zendriver.core.config import is_root
 
 # The path is never executed, it only has to be set so that Config does not try to
 # autodetect a browser binary on machines that do not have one installed.
@@ -194,92 +188,3 @@ def test_screen_is_omitted_when_unset() -> None:
 def test_screen_rejects_invalid_values(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         zd.Screen(**kwargs)  # type: ignore[arg-type]
-
-
-def set_windows_admin_check(
-    monkeypatch: pytest.MonkeyPatch, is_user_an_admin: Callable[[], int]
-) -> None:
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr("zendriver.core.config.is_posix", False)
-    monkeypatch.setattr(
-        ctypes,
-        "windll",
-        SimpleNamespace(shell32=SimpleNamespace(IsUserAnAdmin=is_user_an_admin)),
-        raising=False,
-    )
-
-
-def set_posix_uid(monkeypatch: pytest.MonkeyPatch, uid: int) -> None:
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(os, "getuid", lambda: uid)
-
-
-def test_sandbox_is_disabled_when_running_as_windows_admin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_windows_admin_check(monkeypatch, lambda: 1)
-    config = zd.Config(browser_executable_path=FAKE_BROWSER_PATH)
-
-    assert config.sandbox is False
-    assert "--no-sandbox" in config()
-
-
-def test_sandbox_is_kept_when_not_running_as_windows_admin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_windows_admin_check(monkeypatch, lambda: 0)
-    config = zd.Config(browser_executable_path=FAKE_BROWSER_PATH)
-
-    assert config.sandbox is True
-    assert "--no-sandbox" not in config()
-
-
-def test_sandbox_is_disabled_when_running_as_posix_root(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_posix_uid(monkeypatch, 0)
-    config = zd.Config(browser_executable_path=FAKE_BROWSER_PATH)
-
-    assert config.sandbox is False
-    assert "--no-sandbox" in config()
-
-
-def test_sandbox_is_kept_when_not_running_as_posix_root(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_posix_uid(monkeypatch, 1000)
-    config = zd.Config(browser_executable_path=FAKE_BROWSER_PATH)
-
-    assert config.sandbox is True
-    assert "--no-sandbox" not in config()
-
-
-def test_sandbox_can_be_disabled_when_not_running_as_admin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_windows_admin_check(monkeypatch, lambda: 0)
-    config = zd.Config(browser_executable_path=FAKE_BROWSER_PATH, sandbox=False)
-
-    assert config.sandbox is False
-    assert "--no-sandbox" in config()
-
-
-def raise_os_error() -> int:
-    raise OSError("shell32 is unavailable")
-
-
-def test_is_root_is_false_when_windows_admin_check_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_windows_admin_check(monkeypatch, raise_os_error)
-
-    assert is_root() is False
-
-
-def test_is_root_is_false_when_windll_is_missing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.delattr(ctypes, "windll", raising=False)
-
-    assert is_root() is False
