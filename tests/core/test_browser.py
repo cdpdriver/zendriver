@@ -683,11 +683,13 @@ async def test_browser_get_new_tab_preserves_history_with_push_state(
         await tab.wait_for_ready_state("complete", timeout=5)
         assert await tab.evaluate("location.pathname") == "/pushed"
         current, entries = await tab.send(cdp.page.get_navigation_history())
-        assert [entry.url for entry in entries] == [
+        expected_urls = ["about:blank"] if headless else []
+        expected_urls += [
             f"{navigation_edge_case_url}/pushstate",
             f"{navigation_edge_case_url}/pushed",
         ]
-        assert current == 1
+        assert [entry.url for entry in entries] == expected_urls
+        assert current == len(expected_urls) - 1
 
 
 @pytest.mark.parametrize("autodiscover", [True, False])

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `Config.add_extension()` not loading extensions in Chrome 137+, which ignores `--load-extension`, by loading them through CDP @stephanlensky
 - Fix `Element.value` always returning `None` instead of the element's `value` attribute, and add `Element.get_value()` to get the current value of a form field @stephanlensky
 - Fix the browser failing to start when running as administrator on Windows by disabling the sandbox automatically, as is already done when running as root @stephanlensky
+- Fix tabs opened on a url in headless mode, such as with `browser.get(url, new_tab=True)`, sending the `HeadlessChrome` user agent in their first request @stephanlensky
 
 ### Added
 

@@ -94,13 +94,14 @@ def cross_site_iframe_user_agent_url() -> Iterator[str]:
 @pytest.fixture
 def echo_server() -> Iterator[EchoServer]:
     """Serve a page on 127.0.0.1 and record the headers of every request, with
-    lower-cased names."""
+    lower-cased names, and its path as ":path"."""
     requests: list[dict[str, str]] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             requests.append(
                 {name.lower(): value for name, value in self.headers.items()}
+                | {":path": self.path}
             )
             body = b"<html><body><p>hello</p></body></html>"
             self.send_response(200)
@@ -200,6 +201,30 @@ async def test_user_agent_is_a_visible_chrome_with_client_hints(
     assert "Headless" not in page_request["user-agent"]
     assert page_request.get("sec-ch-ua")
     assert page_request.get("sec-ch-ua-platform")
+
+
+async def test_new_tab_sends_the_user_agent_from_its_first_request(
+    browser: zd.Browser, echo_server: EchoServer
+) -> None:
+    """A tab opened on a url navigates as soon as it exists: it must carry the user
+    agent of the browser from its first request and script."""
+    url, requests = echo_server
+    await browser.get(url)
+
+    tab = await browser.get(f"{url}new-tab", new_tab=True)
+
+    user_agent = await tab.evaluate("navigator.userAgent")
+    assert isinstance(user_agent, str)
+    assert "Headless" not in user_agent
+    assert "Chrome/" in user_agent
+
+    page_request = next(
+        r
+        for r in requests
+        if r.get("sec-fetch-dest") == "document" and r[":path"] == "/new-tab"
+    )
+    assert "Headless" not in page_request["user-agent"]
+    assert page_request.get("sec-ch-ua")
 
 
 async def test_cross_site_iframes_see_the_user_agent_from_their_first_script(
