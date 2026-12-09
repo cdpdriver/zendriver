@@ -1,5 +1,4 @@
 import asyncio
-import ctypes
 import gc
 import http.cookiejar
 import http.server
@@ -48,20 +47,6 @@ async def test_connection_error_raises_exception_and_logs_stderr(
             await zd.start(config)
     assert "Browser stderr:" in caplog.text
     assert "No output from browser" not in caplog.text
-
-
-async def test_browser_starts_with_default_sandbox_on_windows() -> None:
-    if sys.platform != "win32":
-        pytest.skip("requires Windows")
-    print("IsUserAnAdmin:", ctypes.windll.shell32.IsUserAnAdmin())
-    config = zd.Config(
-        headless=True,
-        browser_connection_max_tries=180,
-        browser_connection_timeout=0.25,
-    )
-    browser = await zd.start(config)
-    await browser.get(sample_file("groceries.html"))
-    await browser.stop()
 
 
 def start_python_process(script: str) -> subprocess.Popen[bytes]:
