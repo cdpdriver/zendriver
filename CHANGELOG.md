@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix `Connection.send()` hanging instead of raising when a command's response cannot be parsed, and include Chrome's error details in `ProtocolException` messages @stephanlensky
 - Fix `Config.add_extension()` not loading extensions in Chrome 137+, which ignores `--load-extension`, by loading them through CDP @stephanlensky
+- Fix `Element.value` always returning `None` instead of the element's `value` attribute, and add `Element.get_value()` to get the current value of a form field @stephanlensky
 
 ### Added
 
