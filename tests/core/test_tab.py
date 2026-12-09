@@ -808,6 +808,7 @@ async def test_element_call_escapes_method_name(browser: zd.Browser) -> None:
 
 async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<textarea id=\"notes\">hello</textarea>')"
     )
@@ -820,6 +821,7 @@ async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
 
 async def test_element_value_returns_value_attribute(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\" value=\"Boston\">')"
     )
@@ -830,6 +832,7 @@ async def test_element_value_returns_value_attribute(browser: zd.Browser) -> Non
 
 async def test_element_get_value_returns_typed_text(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\">')"
     )
@@ -842,6 +845,7 @@ async def test_element_get_value_returns_typed_text(browser: zd.Browser) -> None
 
 async def test_clear_input_by_deleting_clears_textarea(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         "document.body.insertAdjacentHTML('beforeend', '<textarea id=\"notes\">hi</textarea>')"
     )
@@ -917,6 +921,7 @@ async def test_shadow_children_includes_closed_shadow_root(
     browser: zd.Browser,
 ) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate(
         """
         const root = document.querySelector("h1").attachShadow({ mode: "closed" });
@@ -932,6 +937,7 @@ async def test_shadow_children_includes_closed_shadow_root(
 
 async def test_get_position_abs_includes_scroll_offset(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate("document.body.style.height = '5000px'")
     button = await tab.select("#download_file")
 
@@ -953,6 +959,7 @@ async def test_element_get_only_returns_html_attributes(browser: zd.Browser) -> 
 
 async def test_element_get_returns_empty_attribute_value(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
+    await tab.wait_for_ready_state("complete")
     await tab.evaluate("document.querySelector('#download_file').disabled = true")
     button = await tab.select("#download_file")
 
