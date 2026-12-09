@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix `Connection.send()` hanging instead of raising when a command's response cannot be parsed, and include Chrome's error details in `ProtocolException` messages @stephanlensky
+
 ### Added
 
 ### Changed

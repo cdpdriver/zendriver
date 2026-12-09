@@ -48,10 +48,14 @@ class ProtocolException(Exception):
     def __init__(self, *args: Any):
         self.message = None
         self.code = None
+        self.data = None
         self.args = args
         if isinstance(args[0], dict):
             self.message = args[0].get("message", None)  # noqa
             self.code = args[0].get("code", None)
+            self.data = args[0].get("data", None)
+            if self.data is not None:
+                self.message = f"{self.message}: {self.data}"
 
         elif hasattr(args[0], "to_json"):
 
@@ -129,7 +133,11 @@ class Transaction(asyncio.Future[T], Generic[T]):
         except StopIteration as e:
             # exception value holds the parsed response
             return self.set_result(e.value)
-        raise ProtocolException("could not parse the cdp response:\n%s" % response)
+        except Exception as e:
+            return self.set_exception(e)
+        self.set_exception(
+            ProtocolException("could not parse the cdp response:\n%s" % response)
+        )
 
     def __repr__(self) -> str:
         success = False if (self.done() and self.has_exception) else True

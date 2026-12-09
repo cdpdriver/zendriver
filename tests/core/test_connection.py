@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -8,6 +8,7 @@ import pytest
 
 import zendriver as zd
 from zendriver import cdp
+from zendriver.core.connection import ProtocolException
 
 VERSION = {
     "protocolVersion": "1.3",
@@ -99,3 +100,60 @@ async def test_send_cancel_removes_pending_command(chrome: FakeChrome) -> None:
         await command
 
     assert chrome.connection.mapper == {}
+
+
+async def test_send_raises_serialization_error(chrome: FakeChrome) -> None:
+    protocol: Any = "ctap2"
+    options = cdp.web_authn.VirtualAuthenticatorOptions(
+        protocol=protocol,
+        transport=cdp.web_authn.AuthenticatorTransport.INTERNAL,
+    )
+
+    with pytest.raises(AttributeError, match="to_json"):
+        await chrome.connection.send(
+            cdp.web_authn.add_virtual_authenticator(options), timeout=5
+        )
+
+    assert chrome.sent.empty()
+    assert chrome.connection.mapper == {}
+
+
+async def test_send_raises_response_parse_error(chrome: FakeChrome) -> None:
+    def get_missing_field() -> Generator[dict[str, Any], dict[str, Any], Any]:
+        result = yield {"method": "Browser.getVersion", "params": {}}
+        return result["missing"]
+
+    command = asyncio.create_task(
+        chrome.connection.send(get_missing_field(), timeout=5)
+    )
+    chrome.send_response(await chrome.get_command())
+
+    with pytest.raises(KeyError, match="missing"):
+        await command
+    assert chrome.connection.listener is not None
+    assert chrome.connection.listener.running
+
+
+async def test_protocol_exception_includes_error_data(chrome: FakeChrome) -> None:
+    command = asyncio.create_task(
+        chrome.connection.send(cdp.browser.get_version(), timeout=5)
+    )
+    sent_command = await chrome.get_command()
+    chrome.inbox.put_nowait(
+        {
+            "id": sent_command["id"],
+            "error": {
+                "code": -32602,
+                "message": "Invalid parameters",
+                "data": "Failed to deserialize params.credential.privateKey",
+            },
+        }
+    )
+
+    with pytest.raises(ProtocolException) as exc_info:
+        await command
+    assert exc_info.value.data == "Failed to deserialize params.credential.privateKey"
+    assert "Invalid parameters: Failed to deserialize params.credential.privateKey" in (
+        str(exc_info.value)
+    )
+    assert "[code: -32602]" in str(exc_info.value)
