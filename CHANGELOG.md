@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `Browser.get()` now also waits for the new document to be parsed (`DOMContentLoaded`) before returning, so `document.body` is always available on the returned tab @stephanlensky
+
 ### Removed
 
 ## [0.20.1] - 2026-12-09

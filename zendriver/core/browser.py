@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 
 
 NAVIGATION_TIMEOUT = 10
+DOM_CONTENT_LOADED_SCRIPT = (
+    "document.readyState !== 'loading' || new Promise((resolve) => "
+    "document.addEventListener('DOMContentLoaded', () => resolve(true), { once: true }))"
+)
 
 
 def _is_navigation_committed(current_url: str, requested_url: str) -> bool:
@@ -446,14 +450,19 @@ class Browser:
         """top level get. utilizes the first tab to retrieve given url.
 
         convenience function known from selenium.
-        this function handles waits/sleeps and detects when DOM events fired, so it's the safest
-        way of navigating.
+        waits until the navigation commits and the committed document has been parsed
+        (DOMContentLoaded), so its DOM, including ``document.body``, can be used right
+        away. subresources such as images and stylesheets may still be loading.
+        downloads and aborted navigations (e.g. HTTP 204) commit no document, so for
+        those it returns without waiting.
 
         :param url: the url to navigate to
         :param new_tab: open new tab
         :param new_window:  open new window
         :return: Page
-        :raises asyncio.TimeoutError: when the navigation does not commit in time
+        :raises asyncio.TimeoutError: when the navigation does not commit, or the
+            committed document does not reach DOMContentLoaded, within
+            NAVIGATION_TIMEOUT seconds
         :raises RuntimeError: when a new tab or window closes before its navigation
             commits, for example because the url is a download
         """
@@ -471,7 +480,9 @@ class Browser:
         if not self.config.autodiscover_targets:
             if new_tab or new_window:
                 if not self._should_open_blank_tab(url):
-                    return await self._open_tab_without_discovery(url, new_window)
+                    connection = await self._open_tab_without_discovery(url, new_window)
+                    await self._wait_for_dom_content_loaded(connection)
+                    return connection
                 connection = await self._open_tab_without_discovery(
                     "about:blank", new_window
                 )
@@ -532,6 +543,7 @@ class Browser:
                 )
                 connection = await self._get_tab(target_id)
                 connection.browser = self
+                await self._wait_for_dom_content_loaded(connection)
                 return connection
 
             if new_tab or new_window:
@@ -571,6 +583,7 @@ class Browser:
                 target_id,
                 _get_elapsed(started),
             )
+            await self._wait_for_dom_content_loaded(connection)
             return connection
         finally:
             self.connection.remove_handlers(
@@ -646,7 +659,30 @@ class Browser:
             await connection.update_target()
         else:
             await self._update_target_url(connection, committed_urls[loader_id])
+        await self._wait_for_dom_content_loaded(connection)
         return False
+
+    async def _wait_for_dom_content_loaded(self, connection: tab.Tab) -> None:
+        started = asyncio.get_running_loop().time()
+        try:
+            await asyncio.wait_for(
+                connection.send(
+                    cdp.runtime.evaluate(DOM_CONTENT_LOADED_SCRIPT, await_promise=True)
+                ),
+                NAVIGATION_TIMEOUT,
+            )
+        except ProtocolException as e:
+            logger.debug(
+                "could not wait for DOMContentLoaded of target %s: %s",
+                connection.target_id,
+                e,
+            )
+            return
+        logger.debug(
+            "target %s reached DOMContentLoaded after %.3fs",
+            connection.target_id,
+            _get_elapsed(started),
+        )
 
     async def _update_target_url(self, connection: tab.Tab, committed_url: str) -> None:
         await connection.update_target()

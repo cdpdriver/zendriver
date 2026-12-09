@@ -578,6 +578,15 @@ def navigation_edge_case_url() -> Iterator[str]:
                 self.send_header("Location", "/redirected")
                 self.end_headers()
                 return
+            if self.path == "/partial":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"<html><head><title>Partial</title></head>")
+                self.wfile.flush()
+                time.sleep(1)
+                self.wfile.write(b"<body><h1>Partial</h1></body></html>")
+                return
             if self.path == "/slow":
                 time.sleep(0.25)
             if self.path == "/pushstate":
@@ -730,6 +739,24 @@ async def test_browser_get_redirect_and_new_window(
         tab_window_id, _ = await tab.get_window()
         new_window_id, _ = await new_window_tab.get_window()
         assert new_window_id != tab_window_id
+
+
+@pytest.mark.parametrize("autodiscover", [True, False])
+async def test_browser_get_waits_for_dom_content_loaded(
+    create_browser: type[CreateBrowser],
+    headless: bool,
+    navigation_edge_case_url: str,
+    autodiscover: bool,
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.autodiscover_targets = autodiscover
+    async with browser_context as browser:
+        url = f"{navigation_edge_case_url}/partial"
+        tab = await asyncio.wait_for(browser.get(url), timeout=15)
+        assert await tab.evaluate("document.body !== null")
+
+        new_tab = await asyncio.wait_for(browser.get(url, new_tab=True), timeout=15)
+        assert await new_tab.evaluate("document.body !== null")
 
 
 @pytest.mark.parametrize("autodiscover", [True, False])
