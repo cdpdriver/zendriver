@@ -43,7 +43,7 @@ def _is_navigation_committed(current_url: str, requested_url: str) -> bool:
     )
 
 
-def _target_closed_error(target_id: cdp.target.TargetID) -> RuntimeError:
+def _target_closed_error(target_id: cdp.target.TargetID | None) -> RuntimeError:
     return RuntimeError(f"Target {target_id} closed before navigation completed")
 
 
@@ -470,7 +470,14 @@ class Browser:
         )
         if not self.config.autodiscover_targets:
             if new_tab or new_window:
-                return await self._open_tab_without_discovery(url, new_window)
+                if not self._should_open_blank_tab(url):
+                    return await self._open_tab_without_discovery(url, new_window)
+                connection = await self._open_tab_without_discovery(
+                    "about:blank", new_window
+                )
+                if await self._navigate_tab_without_discovery(connection, url):
+                    await self._close_download_tab(connection)
+                return connection
             connection, _ = self._get_first_tab()
             await self._navigate_tab_without_discovery(connection, url)
             return connection
@@ -502,7 +509,7 @@ class Browser:
         )
         self.connection.add_handler(cdp.target.TargetDestroyed, on_target_destroyed)
         try:
-            if new_tab or new_window:
+            if (new_tab or new_window) and not self._should_open_blank_tab(url):
                 # create new target using the browser session
                 target_id = await self.connection.send(
                     cdp.target.create_target(
@@ -527,7 +534,18 @@ class Browser:
                 connection.browser = self
                 return connection
 
-            connection, target_id = self._get_first_tab()
+            if new_tab or new_window:
+                target_id = await self.connection.send(
+                    cdp.target.create_target(
+                        "about:blank",
+                        new_window=new_window,
+                        enable_begin_frame_control=True,
+                    )
+                )
+                connection = await self._get_tab(target_id)
+                connection.browser = self
+            else:
+                connection, target_id = self._get_first_tab()
             # use the tab to navigate to new url
             _, loader_id, error_text, is_download = await connection.send(
                 cdp.page.navigate(url)
@@ -543,6 +561,8 @@ class Browser:
             )
             # Downloads and aborted navigations (e.g. HTTP 204) commit no new
             # document, so TargetInfoChanged never fires.
+            if is_download and (new_tab or new_window):
+                await self._close_download_tab(connection)
             if is_download or error_text == "net::ERR_ABORTED":
                 return connection
             await asyncio.wait_for(wait_for_navigation(target_id), NAVIGATION_TIMEOUT)
@@ -560,6 +580,14 @@ class Browser:
                 cdp.target.TargetDestroyed, on_target_destroyed
             )
 
+    def _should_open_blank_tab(self, url: str) -> bool:
+        """chrome requests the url of a new target before its user agent is overridden"""
+        return bool(self.config.headless) and url != "about:blank"
+
+    async def _close_download_tab(self, connection: tab.Tab) -> None:
+        await connection.close()
+        raise _target_closed_error(connection.target_id)
+
     def _get_first_tab(self) -> tuple[tab.Tab, cdp.target.TargetID]:
         if not self.tabs:
             raise RuntimeError(
@@ -573,7 +601,8 @@ class Browser:
 
     async def _navigate_tab_without_discovery(
         self, connection: tab.Tab, url: str
-    ) -> None:
+    ) -> bool:
+        """returns whether the navigation turned into a download"""
         committed_urls: dict[cdp.network.LoaderId, str] = {}
         committed = asyncio.Event()
 
@@ -603,7 +632,7 @@ class Browser:
                 is_download,
             )
             if is_download or error_text == "net::ERR_ABORTED":
-                return
+                return bool(is_download)
             if loader_id is not None:
                 await asyncio.wait_for(wait_for_commit(loader_id), NAVIGATION_TIMEOUT)
                 logger.debug(
@@ -617,6 +646,7 @@ class Browser:
             await connection.update_target()
         else:
             await self._update_target_url(connection, committed_urls[loader_id])
+        return False
 
     async def _update_target_url(self, connection: tab.Tab, committed_url: str) -> None:
         await connection.update_target()
@@ -743,10 +773,15 @@ class Browser:
         )
         target_id = await self.connection.send(
             cdp.target.create_target(
-                url, browser_context_id=context_id, new_window=new_window
+                "about:blank" if self._should_open_blank_tab(url) else url,
+                browser_context_id=context_id,
+                new_window=new_window,
             )
         )
-        return await self._get_tab(target_id)
+        connection = await self._get_tab(target_id)
+        if self._should_open_blank_tab(url):
+            await connection.send(cdp.page.navigate(url))
+        return connection
 
     async def start(self) -> Browser:
         """launches the actual browser"""
