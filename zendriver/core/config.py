@@ -202,10 +202,10 @@ class Config:
         self.screen = screen
         self._extensions: list[PathLike] = []
 
-        # when using posix-ish operating system and running as root
-        # you must use no_sandbox = True, which in case is corrected here
-        if is_posix and is_root() and sandbox:
-            logger.info("detected root usage, auto disabling sandbox mode")
+        if sandbox and is_root():
+            logger.info(
+                "detected root or administrator usage, auto disabling sandbox mode"
+            )
             self.sandbox = False
 
         self.autodiscover_targets = True
@@ -393,12 +393,15 @@ def merge_disable_features_args(args: list[str]) -> list[str]:
 def is_root() -> bool:
     """
     helper function to determine if user trying to launch chrome
-    under linux as root, which needs some alternative handling
+    as root (or as administrator on windows), which needs the sandbox disabled
     :return:
     :rtype:
     """
     if sys.platform == "win32":
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (AttributeError, OSError):
+            return False
     else:
         return os.getuid() == 0
 

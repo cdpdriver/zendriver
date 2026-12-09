@@ -832,7 +832,7 @@ class Browser:
                 ---------------------
                 Failed to connect to browser
                 ---------------------
-                One of the causes could be when you are running as root.
+                One of the causes could be when you are running as root or administrator.
                 In that case you need to pass sandbox=False
                 """
                 )
