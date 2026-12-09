@@ -789,12 +789,6 @@ class Browser:
                     )
                 )
 
-        if getattr(self.config, "_extensions", None):  # noqa
-            self.config.add_argument(
-                "--load-extension=%s"
-                % ",".join(str(_) for _ in self.config._extensions)
-            )  # noqa
-
         exe = self.config.browser_executable_path
         params = self.config()
         params.append("about:blank")
@@ -878,12 +872,31 @@ class Browser:
                 self._handle_target_update
             ]
             await self.connection.send(cdp.target.set_discover_targets(discover=True))
+        await self._load_extensions()
         await self.update_targets()
         if not connect_existing:
             await self._wait_for_initial_tab()
         if self.config.headless:
             await self._read_headless_user_agent()
         return self
+
+    async def _load_extensions(self) -> None:
+        """branded chrome 137+ ignores ``--load-extension``, so load extensions over CDP as well."""
+        if self.connection is None:
+            return
+        for path in self.config.extensions:
+            try:
+                extension_id = await self.connection.send(
+                    cdp.extensions.load_unpacked(path)
+                )
+            except ProtocolException as e:
+                logger.warning(
+                    "could not load extension %s through CDP, relying on --load-extension instead: %s",
+                    path,
+                    e,
+                )
+                continue
+            logger.debug("loaded extension %s with id %s", path, extension_id)
 
     async def _wait_for_initial_tab(self) -> None:
         for _ in range(self.config.browser_connection_max_tries):

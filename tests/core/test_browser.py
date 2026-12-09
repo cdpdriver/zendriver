@@ -887,3 +887,19 @@ async def test_start_connects_to_existing_browser_by_host_name(
     await tab.wait_for_ready_state("complete")
     assert await tab.evaluate("document.title") == "Grocery List"
     await remote.stop()
+
+
+async def test_add_extension_loads_extension(
+    create_browser: type[CreateBrowser], headless: bool
+) -> None:
+    browser_context = create_browser(headless=headless)
+    browser_context.config.add_extension(
+        pathlib.Path(__file__).parents[1] / "sample_data" / "extension"
+    )
+    async with browser_context as browser:
+        tab = await browser.get(sample_file("groceries.html"))
+        await tab.wait_for_ready_state("complete")
+        assert (
+            await tab.evaluate("document.documentElement.dataset.zendriverExtension")
+            == "loaded"
+        )

@@ -287,7 +287,11 @@ class Config:
         elif path.is_dir():
             for item in path.rglob("manifest.*"):
                 path = item.parent
-            self._extensions.append(path)
+            self._extensions.append(path.resolve())
+
+    @property
+    def extensions(self) -> list[str]:
+        return [str(path) for path in self._extensions]
 
     # def __getattr__(self, item):
     #     if item not in self.__dict__:
@@ -327,6 +331,7 @@ class Config:
             args += ["--disable-webgl", "--disable-webgl2"]
         if self._extensions:
             args.append("--enable-unsafe-extension-debugging")
+            args.append("--load-extension=%s" % ",".join(self.extensions))
 
         return merge_disable_features_args(args)
 
