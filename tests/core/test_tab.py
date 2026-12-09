@@ -818,6 +818,28 @@ async def test_clear_input_clears_textarea(browser: zd.Browser) -> None:
     assert await textarea.apply("(e) => e.value") == ""
 
 
+async def test_element_value_returns_value_attribute(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\" value=\"Boston\">')"
+    )
+    city = await tab.select("#city")
+
+    assert city.value == "Boston"
+
+
+async def test_element_get_value_returns_typed_text(browser: zd.Browser) -> None:
+    tab = await browser.get(sample_file("groceries.html"))
+    await tab.evaluate(
+        "document.body.insertAdjacentHTML('beforeend', '<input id=\"city\">')"
+    )
+    city = await tab.select("#city")
+
+    await city.send_keys("Denver")
+
+    assert await city.get_value() == "Denver"
+
+
 async def test_clear_input_by_deleting_clears_textarea(browser: zd.Browser) -> None:
     tab = await browser.get(sample_file("groceries.html"))
     await tab.evaluate(

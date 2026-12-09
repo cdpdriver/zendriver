@@ -132,7 +132,15 @@ class Element:
 
     @property
     def value(self) -> str | None:
-        return self.node.value
+        """
+        the ``value`` attribute of this element, as written in the html.
+
+        this does not change when text is typed into an input, use
+        :py:meth:`get_value` to get the current value of a form field.
+        """
+        if self.node.value is not None:
+            return self.node.value
+        return self.get("value")
 
     @property
     def pseudo_type(self) -> cdp.dom.PseudoType | None:
@@ -459,6 +467,18 @@ class Element:
                 f"expected JSON string from element attributes, got {type(raw).__name__}"
             )
         return ContraDict(json.loads(raw))
+
+    async def get_value(self) -> str | None:
+        """
+        get the current value of a form field such as an input, textarea or select,
+        including text typed into it after the page loaded.
+
+        returns None if the element has no value.
+        """
+        value = await self.apply("(e) => e.value")
+        if value is None:
+            return None
+        return str(value)
 
     def __await__(self) -> typing.Generator[typing.Any, None, Element]:
         return self.update().__await__()
