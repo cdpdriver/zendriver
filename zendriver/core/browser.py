@@ -39,8 +39,9 @@ DOM_CONTENT_LOADED_SCRIPT = (
     "document.readyState !== 'loading' || new Promise((resolve) => "
     "document.addEventListener('DOMContentLoaded', () => resolve(true), { once: true }))"
 )
-DOCUMENT_REPLACED_ERROR_CODE = -32000
-DOCUMENT_REPLACED_ERROR_MESSAGE = "Inspected target navigated or closed"
+NAVIGATED_OR_CLOSED_ERROR_CODE = -32000
+NAVIGATED_OR_CLOSED_ERROR_MESSAGE = "Inspected target navigated or closed"
+SESSION_DETACHED_ERROR_MESSAGE = "target session was detached"
 
 
 def _is_navigation_committed(current_url: str, requested_url: str) -> bool:
@@ -53,10 +54,11 @@ def _target_closed_error(target_id: cdp.target.TargetID | None) -> RuntimeError:
     return RuntimeError(f"Target {target_id} closed before navigation completed")
 
 
-def _is_document_replaced_error(error: ProtocolException) -> bool:
-    return error.code == DOCUMENT_REPLACED_ERROR_CODE and (
-        error.message or ""
-    ).startswith(DOCUMENT_REPLACED_ERROR_MESSAGE)
+def _is_navigated_or_closed_error(error: ProtocolException) -> bool:
+    message = error.message or ""
+    if error.code == NAVIGATED_OR_CLOSED_ERROR_CODE:
+        return message.startswith(NAVIGATED_OR_CLOSED_ERROR_MESSAGE)
+    return error.code is None and message.startswith(SESSION_DETACHED_ERROR_MESSAGE)
 
 
 def _get_elapsed(started: float) -> float:
@@ -688,12 +690,13 @@ class Browser:
                     )
                     return replaced
                 except ProtocolException as e:
-                    if connection.closed:
+                    if not _is_navigated_or_closed_error(e):
+                        raise
+                    targets = await self._get_targets()
+                    if not any(t.target_id == connection.target_id for t in targets):
                         if connection.target_id is not None:
                             await self._remove_target(connection.target_id)
                         raise _target_closed_error(connection.target_id) from e
-                    if not _is_document_replaced_error(e):
-                        raise
                     logger.debug(
                         "document of target %s was replaced after %.3fs",
                         connection.target_id,
