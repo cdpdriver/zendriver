@@ -11,11 +11,10 @@ import typing
 import urllib.parse
 import warnings
 import webbrowser
+from collections.abc import Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
-    Awaitable,
-    Callable,
     List,
     Literal,
     Optional,
@@ -25,9 +24,11 @@ from typing import (
     overload,
 )
 
+from deprecated import deprecated
+
 from .intercept import BaseFetchInterception
 from .. import cdp
-from . import element, util
+from . import element, search, util
 from ._types import JsonValue
 from .config import PathLike
 from .connection import Connection, ProtocolException
@@ -59,6 +60,31 @@ _DOM_INVALIDATION_EVENTS = (
     cdp.dom.ShadowRootPopped,
     cdp.dom.ShadowRootPushed,
 )
+
+LEGACY_TEXT_SCOPE = search.SearchScope(shadow=True, frames=True)
+LINKED_SOURCES_SELECTOR = "a,link,img,script,meta"
+
+
+def _get_text_criteria(text: str, tag_hint: str | None = None) -> search.SearchCriteria:
+    return search.SearchCriteria(
+        name=tag_hint, contains_text=text.strip(), include_non_rendered_text=True
+    )
+
+
+def _get_best_match(text: str, items: List[Element]) -> Element:
+    return min(items, key=lambda item: abs(len(text.strip()) - len(item.text_all)))
+
+
+def _get_frames_argument(frames: bool, include_frames: bool | None) -> bool:
+    if include_frames is None:
+        return frames
+    warnings.warn(
+        "the include_frames argument is deprecated, use frames instead",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return include_frames
+
 
 #: how long :meth:`Tab.close` waits for the target to be gone, in seconds
 CLOSE_TIMEOUT = 10
@@ -113,25 +139,20 @@ class Tab(Connection):
     ===================================================================
 
 
-    :py:meth:`~find`  |  find(text)
-    ----------------------------------------
-    find and returns a single element by text match. by default returns the first element found.
-    much more powerful is the best_match flag, although also much more expensive.
+    :py:meth:`~find`  |  find(name, attrs, string=..., css=..., xpath=..., **attr_filters)
+    ----------------------------------------------------------------------------------------
+    find and returns the first element matching the given filters, in the style of
+    beautifulsoup. for example ``find("button", class_="primary", string="Log in")``.
+    shadow roots are searched too, and iframes when ``frames=True``.
     when no match is found, it will retry for <timeout> seconds (default: 10), so
     this is also suitable to use as wait condition.
 
 
-    :py:meth:`~find` |  find(text, best_match=True) or find(text, True)
-    ---------------------------------------------------------------------------------
-    Much more powerful (and expensive!!) than the above, is the use of the `find(text, best_match=True)` flag.
-    It will still return 1 element, but when multiple matches are found, picks the one having the
-    most similar text length.
-    How would that help?
-    For example, you search for "login", you'd probably want the "login" button element,
-    and not thousands of scripts,meta,headings which happens to contain a string of "login".
-
-    when no match is found, it will retry for <timeout> seconds (default: 10), so
-    this is also suitable to use as wait condition.
+    :py:meth:`~find_all` | find_all(name, attrs, string=..., css=..., xpath=..., **attr_filters)
+    ---------------------------------------------------------------------------------------------
+    find and returns all elements matching the given filters, in document order.
+    when no match is found, it will retry for <timeout> seconds (default: 10), and then
+    return an empty list.
 
 
     :py:meth:`~select` | select(selector)
@@ -144,8 +165,8 @@ class Tab(Connection):
     :py:meth:`~select_all` | select_all(selector)
     ------------------------------------------------
     find and returns all elements by css selector match.
-    when no match is found, it will retry for <timeout> seconds (default: 10), so
-    this is also suitable to use as wait condition.
+    when no match is found, it will retry for <timeout> seconds (default: 10), and then
+    return an empty list.
 
 
     await :py:obj:`Tab`
@@ -190,6 +211,7 @@ class Tab(Connection):
         self._dom = None
         self._dom_doc: cdp.dom.Node | None = None
         self._dom_index: dict[int, cdp.dom.Node] | None = None
+        self._dom_backend_index: dict[int, cdp.dom.Node] | None = None
         self._window_id = None
         self._mouse_position: tuple[float, float] = (0.0, 0.0)
         self._mouse_buttons = 0
@@ -208,6 +230,7 @@ class Tab(Connection):
         if refresh or self._dom_doc is None:
             self._dom_doc = await self.send(cdp.dom.get_document(-1, True))
             self._dom_index = util.build_node_index(self._dom_doc)
+            self._dom_backend_index = None
         return self._dom_doc
 
     async def _on_dom_event(self, _event: Any) -> None:
@@ -217,6 +240,7 @@ class Tab(Connection):
         """drop the cached document tree and node index."""
         self._dom_doc = None
         self._dom_index = None
+        self._dom_backend_index = None
 
     def _lookup_node(self, node_id: int) -> cdp.dom.Node | None:
         """look up a node by id in the cached document tree."""
@@ -225,66 +249,15 @@ class Tab(Connection):
             return None
         return index.get(node_id)
 
-    async def _resolve_node(
-        self, node_id: int, doc: Any, _node: Any
-    ) -> tuple[cdp.dom.Node | None, Any]:
-        """
-        find the node for a node id and the tree it belongs to.
-
-        a caller supplied tree is scanned as is. otherwise the cached tree is used, and if
-        the id is missing from it the document changed after the tree was fetched, so the
-        tree is fetched again once.
-
-        :param node_id: node id returned by a dom query
-        :param doc: the tree the query ran against
-        :param _node: caller supplied node, if any
-        :return: the node, if found, and the tree it belongs to
-        """
-        if _node:
-            return util.filter_recurse(doc, lambda n: n.node_id == node_id), doc
-        node = self._lookup_node(node_id)
-        if node is None and self._dom_doc is not None:
-            doc = await self._get_dom_document(refresh=True)
-            node = self._lookup_node(node_id)
-        return node, doc
-
-    async def _resolve_nodes(
-        self,
-        node_ids: list[Any],
-        doc: Any,
-        _node: Any,
-        content_doc_nodes: list[Any],
-    ) -> tuple[list[cdp.dom.Node | None], Any]:
-        """
-        collect the nodes for a list of node ids and the tree they belong to.
-
-        :param node_ids: node ids returned by a dom query
-        :param doc: the tree the query ran against
-        :param _node: caller supplied node, if any
-        :param content_doc_nodes: iframe content documents to search for a caller tree
-        :return: the nodes, and the tree they belong to
-        """
-        if _node:
-            # caller supplied tree: it is not necessarily the cached document, so scan it
-            nodes: list[cdp.dom.Node | None] = []
-            for nid in node_ids:
-                node = util.filter_recurse(doc, lambda n: n.node_id == nid)
-                if not node:
-                    for cd_node in content_doc_nodes:
-                        node = util.filter_recurse(cd_node, lambda n: n.node_id == nid)
-                        if node:
-                            break
-                nodes.append(node)
-            return nodes, doc
-
-        # node ids are unique within a document, so an index replaces the per-node tree
-        # scan. refresh the cached tree once if an id is unknown (dom mutated after the
-        # tree was fetched).
-        index = self._dom_index or util.build_node_index(doc)
-        if any(nid not in index for nid in node_ids):
-            doc = await self._get_dom_document(refresh=True)
-            index = self._dom_index or util.build_node_index(doc)
-        return [index.get(nid) for nid in node_ids], doc
+    def _lookup_backend_node(self, backend_node_id: int) -> cdp.dom.Node | None:
+        """look up a node by backend node id in the cached document tree."""
+        if self._dom_doc is None:
+            return None
+        if self._dom_backend_index is None:
+            self._dom_backend_index = {
+                node.backend_node_id: node for node in (self._dom_index or {}).values()
+            }
+        return self._dom_backend_index.get(backend_node_id)
 
     @property
     def inspector_url(self) -> str:
@@ -341,7 +314,7 @@ class Tab(Connection):
 
         iframes rendered in the same process as their parent are not returned, since
         their elements are already reachable from the parent tab, for example using
-        ``select_all(selector, include_frames=True)``.
+        ``select_all(selector, frames=True)``.
         """
         if not self.browser:
             raise RuntimeError("Browser not yet started. use await browser.start()")
@@ -365,239 +338,166 @@ class Tab(Connection):
                     logger.debug("could not get frames of %s", target, exc_info=True)
         return list({frame.target_id: frame for frame in frames}.values())
 
-    async def _search_frames(
-        self, search: Callable[[Tab], Awaitable[List[Element]]]
-    ) -> List[Element]:
-        items: List[Element] = []
-        for frame in await self.get_frames():
-            try:
-                items.extend(await search(frame))
-            except ProtocolException:
-                logger.debug("could not search frame %s", frame, exc_info=True)
-        return items
-
     async def find(
         self,
-        text: str,
-        best_match: bool = True,
-        return_enclosing_element: bool = True,
-        timeout: Union[int, float] = 10,
-        include_frames: bool = False,
+        name: search.NameFilter = None,
+        attrs: Mapping[str, search.AttributeFilter] | None = None,
+        *,
+        string: search.StringFilter = None,
+        css: str | None = None,
+        xpath: str | None = None,
+        timeout: float = 10,
+        frames: bool = False,
+        shadow: bool = True,
+        **attr_filters: search.AttributeFilter,
     ) -> Element:
         """
-        find single element by text
-        can also be used to wait for such element to appear.
+        find the first element matching all of the given filters, in the style of
+        beautifulsoup's ``find()``. waits up to ``timeout`` seconds for it to appear.
 
-        :param text: text to search for. note: script contents are also considered text
-        :param best_match:  when True (default), it will return the element which has the most
-                 comparable string length. this could help tremendously, when for example
-                 you search for "login", you'd probably want the login button element,
-                 and not thousands of scripts,meta,headings containing a string of "login".
-                 When False, it will return naively just the first match (but is way faster).
-        :param return_enclosing_element:
-                 since we deal with nodes instead of elements, the find function most often returns
-                 so called text nodes, which is actually a element of plain text, which is
-                 the somehow imaginary "child" of a "span", "p", "script" or any other elements which have text between their opening
-                 and closing tags.
-                 most often when we search by text, we actually aim for the element containing the text instead of
-                 a lousy plain text node, so by default the containing element is returned.
+        .. code-block:: python
 
-                 however, there are (why not) exceptions, for example elements that use the "placeholder=" property.
-                 this text is rendered, but is not a pure text node. in that case you can set this flag to False.
-                 since in this case we are probably interested in just that element, and not it's parent.
+            await tab.find("button", class_="primary", string="Log in")
+            await tab.find("a", href=re.compile(r"^/account"))
+            await tab.find(string=re.compile("welcome", re.I))
+            await tab.find(attrs={"data-testid": "submit"})
+            await tab.find(css="form > input[type=email]")
+            await tab.find(xpath="//li[@aria-label='Apples (42)']")
+            await tab.find(lambda element: element.get("role") == "dialog")
 
+        ``name``, ``string`` and attribute filters accept a string (exact match), a
+        compiled regular expression (searched), a list of strings (any of them),
+        ``True`` (present), ``False`` (absent) or a function returning a bool.
 
-                 # todo, automatically determine node type
-                 # ignore the return_enclosing_element flag if the found node is NOT a text node but a
-                 # regular element (one having a tag) in which case that is exactly what we need.
-        :param timeout: raise timeout exception when after this many seconds nothing is found.
-        :param include_frames: whether to also search out-of-process iframes (see :py:meth:`get_frames`).
+        changed in 1.0: the first argument is a tag name. use ``string=`` to search by
+        text.
+
+        :param name: tag name, or a function which receives each :py:obj:`Element`.
+        :param attrs: attribute filters, by attribute name. useful for attributes whose
+            names are not valid python identifiers, or collide with the arguments here.
+        :param string: text filter, compared to the element's text with surrounding
+            whitespace removed. on its own, it matches each text node of the page and
+            returns the element containing it, leaving out script and style contents.
+            together with other filters, it matches elements whose only content is the
+            text, like beautifulsoup's ``Tag.string``.
+        :param css: css selector the element must match.
+        :param xpath: xpath expression the element must match. it is evaluated from each
+            document searched, including iframes when ``frames`` is True, but not from
+            shadow roots, which xpath does not support.
+        :param timeout: how long to wait for a matching element, in seconds. 0 searches
+            once.
+        :param frames: whether to also search iframes, including out-of-process iframes
+            (see :py:meth:`get_frames`).
+        :param shadow: whether to also search open and closed shadow roots.
+        :param attr_filters: attribute filters, by attribute name. use ``class_`` for
+            the class attribute, which matches any one of the element's classes.
+        :raises ElementNotFoundError: when no element matches before the timeout.
         """
-        loop = asyncio.get_running_loop()
-        start_time = loop.time()
+        criteria = search.build_criteria(name, attrs, string, css, xpath, attr_filters)
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_element(self, criteria, scope, timeout)
 
-        text = text.strip()
+    async def find_all(
+        self,
+        name: search.NameFilter = None,
+        attrs: Mapping[str, search.AttributeFilter] | None = None,
+        *,
+        string: search.StringFilter = None,
+        css: str | None = None,
+        xpath: str | None = None,
+        limit: int | None = None,
+        timeout: float = 10,
+        frames: bool = False,
+        shadow: bool = True,
+        **attr_filters: search.AttributeFilter,
+    ) -> List[Element]:
+        """
+        find all elements matching all of the given filters, in document order, in the
+        style of beautifulsoup's ``find_all()``. waits up to ``timeout`` seconds for at
+        least one to appear, and returns an empty list if none does.
 
-        async def find_in_frame(frame: Tab) -> List[Element]:
-            item = await frame.find_element_by_text(
-                text, best_match, return_enclosing_element
-            )
-            return [item] if item else []
+        takes the same filters as :py:meth:`find`.
 
-        while True:
-            item = await self.find_element_by_text(
-                text, best_match, return_enclosing_element
-            )
-            if item:
-                return item
+        changed in 1.0: the first argument is a tag name, use ``string=`` to search by
+        text, and an empty list is returned instead of raising when nothing is found.
 
-            if include_frames:
-                items = await self._search_frames(find_in_frame)
-                if items:
-                    return items[0]
-
-            if loop.time() - start_time > timeout:
-                raise asyncio.TimeoutError(
-                    f"Timeout ({timeout}s) waiting for element with text: '{text}'"
-                )
-
-            await self.sleep(0.5)
+        :param limit: the maximum number of elements to return.
+        """
+        criteria = search.build_criteria(name, attrs, string, css, xpath, attr_filters)
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_elements(
+            self, criteria, scope, timeout, limit=limit
+        )
 
     async def select(
         self,
         selector: str,
         timeout: Union[int, float] = 10,
-        include_frames: bool = False,
+        include_frames: bool | None = None,
+        *,
+        frames: bool = False,
+        shadow: bool = True,
     ) -> Element:
         """
-        find single element by css selector.
-        can also be used to wait for such element to appear.
+        find the first element matching a css selector, waiting up to ``timeout``
+        seconds for it to appear. shorthand for ``find(css=selector)``.
 
         :param selector: css selector, eg a[href], button[class*=close], a > img[src]
-        :param timeout: raise timeout exception when after this many seconds nothing is found.
-        :param include_frames: whether to also search iframes, including out-of-process iframes (see :py:meth:`get_frames`).
+        :param timeout: how long to wait for a matching element, in seconds.
+        :param include_frames: deprecated, use ``frames``.
+        :param frames: whether to also search iframes, including out-of-process iframes
+            (see :py:meth:`get_frames`).
+        :param shadow: whether to also search open and closed shadow roots.
+        :raises ElementNotFoundError: when no element matches before the timeout.
         """
-        loop = asyncio.get_running_loop()
-        start_time = loop.time()
-
-        selector = selector.strip()
-
-        while True:
-            if include_frames:
-                items = await self._query_selector_all_with_frames(selector)
-                if items:
-                    return items[0]
-            else:
-                item = await self.query_selector(selector)
-                if item:
-                    return item
-
-            if loop.time() - start_time > timeout:
-                raise asyncio.TimeoutError(
-                    f"Timeout ({timeout}s) waiting for element with selector: '{selector}'"
-                )
-
-            await self.sleep(0.5)
-
-    async def find_all(
-        self,
-        text: str,
-        timeout: Union[int, float] = 10,
-        include_frames: bool = False,
-    ) -> List[Element]:
-        """
-        find multiple elements by text
-        can also be used to wait for such element to appear.
-
-        :param text: text to search for. note: script contents are also considered text
-        :param timeout: raise timeout exception when after this many seconds nothing is found.
-        :param include_frames: whether to also search out-of-process iframes (see :py:meth:`get_frames`).
-        """
-        loop = asyncio.get_running_loop()
-        now = loop.time()
-
-        text = text.strip()
-
-        while True:
-            items = await self.find_elements_by_text(text)
-            if include_frames:
-                items.extend(
-                    await self._search_frames(
-                        lambda frame: frame.find_elements_by_text(text)
-                    )
-                )
-            if items:
-                return items
-
-            if loop.time() - now > timeout:
-                raise asyncio.TimeoutError(
-                    f"Timeout ({timeout}s) waiting for any element with text: '{text}'"
-                )
-
-            await self.sleep(0.5)
+        frames = _get_frames_argument(frames, include_frames)
+        criteria = search.SearchCriteria(css=selector.strip())
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_element(self, criteria, scope, timeout)
 
     async def select_all(
         self,
         selector: str,
         timeout: Union[int, float] = 10,
-        include_frames: bool = False,
+        include_frames: bool | None = None,
+        *,
+        frames: bool = False,
+        shadow: bool = True,
     ) -> List[Element]:
         """
-        find multiple elements by css selector.
-        can also be used to wait for such element to appear.
+        find all elements matching a css selector, waiting up to ``timeout`` seconds for
+        at least one to appear. shorthand for ``find_all(css=selector)``.
 
+        changed in 1.0: an empty list is returned instead of raising when nothing is
+        found.
 
         :param selector: css selector, eg a[href], button[class*=close], a > img[src]
-        :param timeout: raise timeout exception when after this many seconds nothing is found.
-        :param include_frames: whether to include results in iframes, including out-of-process iframes (see :py:meth:`get_frames`).
+        :param timeout: how long to wait for a matching element, in seconds.
+        :param include_frames: deprecated, use ``frames``.
+        :param frames: whether to also search iframes, including out-of-process iframes
+            (see :py:meth:`get_frames`).
+        :param shadow: whether to also search open and closed shadow roots.
         """
+        frames = _get_frames_argument(frames, include_frames)
+        criteria = search.SearchCriteria(css=selector.strip())
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_elements(self, criteria, scope, timeout)
 
-        loop = asyncio.get_running_loop()
-        now = loop.time()
-        selector = selector.strip()
+    @deprecated(version="1.0.0", reason="Use find_all(xpath=...) instead")
+    async def xpath(self, xpath: str, timeout: float = 2.5) -> List[Element]:
+        """
+        find elements by xpath string, waiting up to ``timeout`` seconds for at least
+        one to appear. returns an empty list when none does.
 
-        while True:
-            if include_frames:
-                items = await self._query_selector_all_with_frames(selector)
-            else:
-                items = await self.query_selector_all(selector)
-
-            if items:
-                return items
-
-            if loop.time() - now > timeout:
-                raise asyncio.TimeoutError(
-                    f"Timeout ({timeout}s) waiting for any element with selector: '{selector}'"
-                )
-
-            await self.sleep(0.5)
-
-    async def _query_selector_all_with_frames(self, selector: str) -> List[Element]:
-        items = await self.query_selector_all(selector, _include_frames=True)
-        items.extend(
-            await self._search_frames(
-                lambda frame: frame.query_selector_all(selector, _include_frames=True)
-            )
+        :param xpath: xpath expression
+        :param timeout: how long to wait for a matching element, in seconds.
+        """
+        return await search.wait_for_elements(
+            self,
+            search.SearchCriteria(xpath=xpath),
+            search.SearchScope(shadow=False, frames=True),
+            timeout,
         )
-        return items
-
-    async def xpath(self, xpath: str, timeout: float = 2.5) -> List[Element]:  # noqa
-        """
-        find elements by xpath string.
-        if not immediately found, retries are attempted until :ref:`timeout` is reached (default 2.5 seconds).
-        in case nothing is found, it returns an empty list. It will not raise.
-        this timeout mechanism helps when relying on some element to appear before continuing your script.
-
-
-        .. code-block:: python
-
-             # find all the inline scripts (script elements without src attribute)
-             await tab.xpath('//script[not(@src)]')
-
-             # or here, more complex, but my personal favorite to case-insensitive text search
-
-             await tab.xpath('//text()[ contains( translate(., "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"),"test")]')
-
-
-        :param xpath:
-        :param timeout: 2.5
-        :return:List[Element] or []
-        :rtype:
-        """
-        items: List[Element] = []
-        loop = asyncio.get_running_loop()
-        start_time = loop.time()
-
-        while (loop.time() - start_time) < timeout and len(items) == 0:
-            try:
-                await self.send(cdp.dom.enable(), True)
-                items = await self.find_all(xpath, timeout=0)
-            except Exception:
-                items = []  # find_elements_by_text may raise exception
-
-            await self.disable_dom_agent()
-
-        return items
 
     async def get(
         self, url: str = "about:blank", new_tab: bool = False, new_window: bool = False
@@ -628,6 +528,7 @@ class Tab(Connection):
             await self.wait()
             return self
 
+    @deprecated(version="1.0.0", reason="Use find_all(css=..., timeout=0) instead")
     async def query_selector_all(
         self,
         selector: str,
@@ -636,255 +537,59 @@ class Tab(Connection):
     ) -> List[Element]:
         """
         equivalent of javascripts document.querySelectorAll.
-        this is considered one of the main methods to use in this package.
 
-        it returns all matching :py:obj:`zendriver.Element` objects.
-
-        :param selector: css selector. (first time? => https://www.w3schools.com/cssref/css_selectors.php )
-        :param _node: internal use
-        :return:
-        :rtype:
+        :param selector: css selector.
         """
-        doc: Any
-        content_doc_nodes = []
-        if not _node:
-            # Returns all document node ids here
-            doc = await self._get_dom_document()
-            if _include_frames:
-                # Collect all iframe content_document nodes
-                stack = [doc]
-                while stack:
-                    # pop off items to grab the nodes
-                    node = stack.pop()
-                    if node.content_document:
-                        # save the nodes
-                        content_doc_nodes.append(node.content_document)
-                        stack.append(node.content_document)
-                    if node.children:
-                        #  add back child nodes to pop later on
-                        stack.extend(node.children)
+        return await search.find_elements(
+            self,
+            search.SearchCriteria(css=selector.strip()),
+            search.SearchScope(shadow=False, frames=_include_frames),
+            self._get_search_root(_node),
+        )
 
-        else:
-            doc = _node
-            if _node.node_name == "IFRAME":
-                doc = _node.content_document
-                if doc is None:
-                    return []  # cross-origin iframes block access to content_document, skip gracefully
-        node_ids = []
-
-        try:
-            node_ids = await self.send(
-                cdp.dom.query_selector_all(doc.node_id, selector)
-            )
-            if _include_frames:
-                for cd_node in content_doc_nodes:
-                    try:
-                        node_ids.extend(
-                            await self.send(
-                                cdp.dom.query_selector_all(cd_node.node_id, selector)
-                            )
-                        )
-                    except Exception as e:
-                        print(f"Exception in new content doc ids loop {e}")
-
-        except ProtocolException as e:
-            if _node is not None:
-                if e.message is not None and "could not find node" in e.message.lower():
-                    if getattr(_node, "__last", None):
-                        delattr(_node, "__last")
-                        return []
-                    # if supplied node is not found, the dom has changed since acquiring the element
-                    # therefore we need to update our passed node and try again
-                    if isinstance(_node, element.Element):
-                        await _node.update()
-                    # make sure this isn't turned into infinite loop
-                    setattr(_node, "__last", True)
-                    return await self.query_selector_all(
-                        selector, _node, _include_frames=_include_frames
-                    )
-            else:
-                if e.message is not None and "could not find node" in e.message.lower():
-                    # The document node is stale; refetch and retry once
-                    self._invalidate_dom_document()
-                    doc = await self._get_dom_document(refresh=True)
-                    # Prevent double-retry by marking this node as 'last attempt'
-                    setattr(doc, "__last", True)
-                    return await self.query_selector_all(
-                        selector, doc, _include_frames=_include_frames
-                    )
-
-                await self.disable_dom_agent()
-                raise
-        if not node_ids:
-            return []
-        nodes, doc = await self._resolve_nodes(node_ids, doc, _node, content_doc_nodes)
-
-        items = []
-        for node in nodes:
-            # we pass along the retrieved document tree,
-            # to improve performance
-            if not node:
-                continue
-            elem = element.create(node, self, doc)
-            items.append(elem)
-
-        return items
-
+    @deprecated(version="1.0.0", reason="Use find(css=..., timeout=0) instead")
     async def query_selector(
         self,
         selector: str,
         _node: Optional[Union[cdp.dom.Node, Element]] = None,
     ) -> Element | None:
         """
-        find single element based on css selector string
+        find single element based on css selector string, or None.
 
         :param selector: css selector(s)
-        :return:
-        :rtype:
         """
-        selector = selector.strip()
+        items = await search.find_elements(
+            self,
+            search.SearchCriteria(css=selector.strip()),
+            search.SearchScope(shadow=False),
+            self._get_search_root(_node),
+            limit=1,
+        )
+        return items[0] if items else None
 
-        doc: Any
-        if not _node:
-            doc = await self._get_dom_document()
-        else:
-            doc = _node
-            if _node.node_name == "IFRAME":
-                doc = _node.content_document
-        node_id = None
+    def _get_search_root(self, node: cdp.dom.Node | Element | None) -> Element | None:
+        if isinstance(node, cdp.dom.Node):
+            return element.create(node, self)
+        return node
 
-        try:
-            node_id = await self.send(cdp.dom.query_selector(doc.node_id, selector))
-
-        except ProtocolException as e:
-            if _node is not None:
-                if e.message is not None and "could not find node" in e.message.lower():
-                    if getattr(_node, "__last", None):
-                        delattr(_node, "__last")
-                        return None
-                    # if supplied node is not found, the dom has changed since acquiring the element
-                    # therefore we need to update our passed node and try again
-                    if isinstance(_node, element.Element):
-                        await _node.update()
-                    # make sure this isn't turned into infinite loop
-                    setattr(_node, "__last", True)
-                    return await self.query_selector(selector, _node)
-            elif (
-                e.message is not None
-                and "could not find node" in e.message.lower()
-                and doc
-            ):
-                # The document node is stale; refetch and retry once
-                self._invalidate_dom_document()
-                doc = await self._get_dom_document(refresh=True)
-                # Prevent double-retry by marking this node as 'last attempt'
-                setattr(doc, "__last", True)
-                return await self.query_selector(selector, doc)
-            else:
-                await self.disable_dom_agent()
-                raise
-        if not node_id:
-            return None
-        node, doc = await self._resolve_node(node_id, doc, _node)
-        if not node:
-            return None
-        return element.create(node, self, doc)
-
+    @deprecated(version="1.0.0", reason="Use find_all(string=...) instead")
     async def find_elements_by_text(
         self,
         text: str,
         tag_hint: Optional[str] = None,
     ) -> list[Element]:
         """
-        returns element which match the given text.
-        please note: this may (or will) also return any other element (like inline scripts),
-        which happen to contain that text.
+        returns the elements containing the given text, ignoring case. elements with an
+        attribute value containing the text are returned too, and so are scripts.
 
-        :param text:
-        :param tag_hint: when provided, narrows down search to only elements which match given tag eg: a, div, script, span
-        :return:
-        :rtype:
+        :param text: text to search for.
+        :param tag_hint: when provided, only elements with this tag are returned.
         """
-        text = text.strip()
-        doc = await self.send(cdp.dom.get_document(-1, True))
-        search_id, nresult = await self.send(cdp.dom.perform_search(text, True))
-        try:
-            if nresult:
-                node_ids = await self.send(
-                    cdp.dom.get_search_results(search_id, 0, nresult)
-                )
-            else:
-                node_ids = []
-            await self.send(cdp.dom.discard_search_results(search_id))
-        except ProtocolException:
-            # the search session is dropped when the document is replaced mid-search
-            return []
+        return await search.find_elements(
+            self, _get_text_criteria(text, tag_hint), LEGACY_TEXT_SCOPE
+        )
 
-        if not node_ids:
-            node_ids = []
-        items = []
-        for nid in node_ids:
-            node = util.filter_recurse(doc, lambda n: n.node_id == nid)
-            if not node:
-                try:
-                    node = await self.send(cdp.dom.describe_node(node_id=nid))
-                except ProtocolException:
-                    continue
-                if not node:
-                    continue
-                # remote_object = await self.send(cdp.dom.resolve_node(backend_node_id=node.backend_node_id))
-                # node_id = await self.send(cdp.dom.request_node(object_id=remote_object.object_id))
-            try:
-                elem = element.create(node, self, doc)
-            except Exception:
-                continue
-            if elem.node_type == 3:
-                # if found element is a text node (which is plain text, and useless for our purpose),
-                # we return the parent element of the node (which is often a tag which can have text between their
-                # opening and closing tags (that is most tags, except for example "img" and "video", "br")
-
-                if not elem.parent:
-                    # check if parent actually has a parent and update it to be absolutely sure
-                    await elem.update()
-
-                items.append(
-                    elem.parent or elem
-                )  # when it really has no parent, use the text node itself
-                continue
-            else:
-                # just add the element itself
-                items.append(elem)
-
-        # since we already fetched the entire doc, including shadow and frames
-        # let's also search through the iframes
-        iframes = util.filter_recurse_all(doc, lambda node: node.node_name == "IFRAME")
-        if iframes:
-            iframes_elems = [
-                element.create(iframe, self, iframe.content_document)
-                for iframe in iframes
-            ]
-            for iframe_elem in iframes_elems:
-                if iframe_elem.content_document:
-                    iframe_text_nodes = util.filter_recurse_all(
-                        iframe_elem,
-                        lambda node: (
-                            node.node_type == 3  # noqa
-                            and text.lower() in node.node_value.lower()
-                        ),
-                    )
-                    if iframe_text_nodes:
-                        iframe_text_elems = [
-                            element.create(text_node.node, self, iframe_elem.tree)
-                            for text_node in iframe_text_nodes
-                        ]
-                        items.extend(
-                            text_node.parent
-                            for text_node in iframe_text_elems
-                            if text_node.parent
-                        )
-        await self.disable_dom_agent()
-        return items or []
-
+    @deprecated(version="1.0.0", reason="Use find(string=..., timeout=0) instead")
     async def find_element_by_text(
         self,
         text: str,
@@ -892,38 +597,21 @@ class Tab(Connection):
         return_enclosing_element: Optional[bool] = True,
     ) -> Element | None:
         """
-        finds and returns the first element containing <text>, or best match
+        returns the first element containing the given text, or the best match.
 
-        :param text:
-        :param best_match:  when True, which is MUCH more expensive (thus much slower),
-                            will find the closest match based on length.
-                            this could help tremendously, when for example you search for "login", you'd probably want the login button element,
-                            and not thousands of scripts,meta,headings containing a string of "login".
-
-        :param return_enclosing_element:
-        :return:
-        :rtype:
+        :param text: text to search for.
+        :param best_match: return the element whose text length is closest to the text
+            searched for, instead of the first one.
+        :param return_enclosing_element: ignored.
         """
-        items = await self.find_elements_by_text(text)
-        try:
-            if not items:
-                return None
-            if best_match:
-                closest_by_length = min(
-                    items, key=lambda el: abs(len(text) - len(el.text_all))
-                )
-                elem = closest_by_length or items[0]
-
-                return elem
-            else:
-                # naively just return the first result
-                for elem in items:
-                    if elem:
-                        return elem
-        finally:
-            pass
-
-        return None
+        items = await search.find_elements(
+            self, _get_text_criteria(text), LEGACY_TEXT_SCOPE
+        )
+        if not items:
+            return None
+        if best_match:
+            return _get_best_match(text, items)
+        return items[0]
 
     async def back(self) -> None:
         """
@@ -1448,6 +1136,7 @@ class Tab(Connection):
         body = await self.select("body")
         await body.send_keys("thisisunsafe")
 
+    @deprecated(version="1.0.0", reason="Use find(css=...) or find(string=...) instead")
     async def wait_for(
         self,
         selector: str | None = None,
@@ -1455,40 +1144,30 @@ class Tab(Connection):
         timeout: int | float = 10,
     ) -> Element:
         """
-        variant on query_selector_all and find_elements_by_text
-        this variant takes either selector or text, and will block until
-        the requested element(s) are found.
-
-        it will block for a maximum of <timeout> seconds, after which
-        a TimeoutError will be raised
+        wait for an element matching a css selector, or containing a text, to appear.
 
         :param selector: css selector
         :param text: text
-        :param timeout:
-        :return:
-        :rtype: Element
-        :raises asyncio.TimeoutError:
+        :param timeout: how long to wait, in seconds.
+        :raises ElementNotFoundError: when no element matches before the timeout.
         """
-        loop = asyncio.get_running_loop()
-        start_time = loop.time()
+        return await self._wait_for(selector, text, timeout)
+
+    async def _wait_for(
+        self, selector: str | None, text: str | None, timeout: float
+    ) -> Element:
         if selector:
-            item = await self.query_selector(selector)
-            while not item and loop.time() - start_time < timeout:
-                item = await self.query_selector(selector)
-                await self.sleep(0.5)
-
-            if item:
-                return item
+            return await search.wait_for_element(
+                self,
+                search.SearchCriteria(css=selector.strip()),
+                search.SearchScope(shadow=False),
+                timeout,
+            )
         if text:
-            item = await self.find_element_by_text(text)
-            while not item and loop.time() - start_time < timeout:
-                item = await self.find_element_by_text(text)
-                await self.sleep(0.5)
-
-            if item:
-                return item
-
-        raise asyncio.TimeoutError("time ran out while waiting")
+            return await search.wait_for_element(
+                self, _get_text_criteria(text), LEGACY_TEXT_SCOPE, timeout
+            )
+        raise ValueError("either selector or text must be given")
 
     async def wait_for_ready_state(
         self,
@@ -1621,7 +1300,7 @@ class Tab(Connection):
             filename,
         )
 
-        body = (await self.query_selector_all("body"))[0]
+        body = await self.select("body")
         await body.update()
         await self.send(
             cdp.runtime.call_function_on(
@@ -1772,8 +1451,11 @@ class Tab(Connection):
 
         :return:
         """
-        all_assets = await self.query_selector_all(selector="a,link,img,script,meta")
-        return [element.create(asset.node, self) for asset in all_assets]
+        return await search.find_elements(
+            self,
+            search.SearchCriteria(css=LINKED_SOURCES_SELECTOR),
+            search.SearchScope(shadow=False),
+        )
 
     async def get_all_urls(self, absolute: bool = True) -> List[str]:
         """
@@ -1786,8 +1468,7 @@ class Tab(Connection):
         import urllib.parse
 
         res: list[str] = []
-        all_assets = await self.query_selector_all(selector="a,link,img,script,meta")
-        for asset in all_assets:
+        for asset in await self.get_all_linked_sources():
             if not absolute:
                 res_to_add = asset.src or asset.href
                 if res_to_add:
@@ -2117,6 +1798,7 @@ class Tab(Connection):
             )
         )
 
+    @deprecated(version="1.0.0", reason="Use find(css=...) or find(string=...) instead")
     async def __call__(
         self,
         text: str | None = None,
@@ -2124,14 +1806,14 @@ class Tab(Connection):
         timeout: int | float = 10,
     ) -> Element:
         """
-        alias to query_selector_all or find_elements_by_text, depending
-        on whether text= is set or selector= is set
+        wait for an element matching a css selector, or containing a text, to appear.
 
-        :param selector: css selector string
-        :return:
-        :rtype:
+        :param text: text
+        :param selector: css selector
+        :param timeout: how long to wait, in seconds.
+        :raises ElementNotFoundError: when no element matches before the timeout.
         """
-        return await self.wait_for(text, selector, timeout)
+        return await self._wait_for(selector, text, timeout)
 
     def __eq__(self, other: Any) -> bool:
         if not isinstance(other, Tab):

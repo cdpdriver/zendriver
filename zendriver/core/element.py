@@ -11,7 +11,7 @@ import urllib.parse
 from deprecated import deprecated
 
 from .. import cdp
-from . import util
+from . import search, util
 from ._contradict import ContraDict
 from ._types import JsonValue
 from .config import PathLike
@@ -28,7 +28,7 @@ def create(
 ) -> Element:
     """
     factory for Elements
-    this is used with Tab.query_selector(_all), since we already have the tree,
+    this is used with Tab.find(_all), since we already have the tree,
     we don't need to fetch it for every single element.
 
     :param node: cdp dom node representation
@@ -308,9 +308,9 @@ class Element:
 
         usually you will get element nodes by the usage of
 
-        :py:meth:`Tab.query_selector_all()`
+        :py:meth:`Tab.find()`
 
-        :py:meth:`Tab.find_elements_by_text()`
+        :py:meth:`Tab.find_all()`
 
         those elements are already updated and you can browse through children directly.
 
@@ -324,14 +324,15 @@ class Element:
         """
         if _node:
             doc = _node
-            # self._node = _node
-            # self._children.clear()
+            updated_node = util.filter_recurse(
+                doc, lambda n: n.backend_node_id == self._node.backend_node_id
+            )
         else:
-            doc = await self._tab.send(cdp.dom.get_document(-1, True))
-        # if self.node_name != "IFRAME":
-        updated_node = util.filter_recurse(
-            doc, lambda n: n.backend_node_id == self._node.backend_node_id
-        )
+            doc = await self._tab._get_dom_document()
+            updated_node = self._tab._lookup_backend_node(self.backend_node_id)
+            if updated_node is None:
+                doc = await self._tab._get_dom_document(refresh=True)
+                updated_node = self._tab._lookup_backend_node(self.backend_node_id)
         if updated_node:
             logger.debug("node seems changed, and has now been updated.")
             self._node = updated_node
@@ -876,20 +877,121 @@ class Element:
         text_nodes = util.filter_recurse_all(self.node, lambda n: n.node_type == 3)
         return " ".join([n.node_value for n in text_nodes])
 
+    async def find(
+        self,
+        name: search.NameFilter = None,
+        attrs: typing.Mapping[str, search.AttributeFilter] | None = None,
+        *,
+        string: search.StringFilter = None,
+        css: str | None = None,
+        xpath: str | None = None,
+        timeout: float = 10,
+        frames: bool = False,
+        shadow: bool = True,
+        **attr_filters: search.AttributeFilter,
+    ) -> Element:
+        """
+        find the first descendant of this element matching all of the given filters,
+        waiting up to ``timeout`` seconds for it to appear. takes the same filters as
+        :py:meth:`Tab.find`.
+
+        when this element is an iframe, its document is searched. when it is a shadow
+        host, its shadow root is searched unless ``shadow`` is False.
+
+        :raises ElementNotFoundError: when no element matches before the timeout.
+        """
+        criteria = search.build_criteria(name, attrs, string, css, xpath, attr_filters)
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_element(self._tab, criteria, scope, timeout, self)
+
+    async def find_all(
+        self,
+        name: search.NameFilter = None,
+        attrs: typing.Mapping[str, search.AttributeFilter] | None = None,
+        *,
+        string: search.StringFilter = None,
+        css: str | None = None,
+        xpath: str | None = None,
+        limit: int | None = None,
+        timeout: float = 10,
+        frames: bool = False,
+        shadow: bool = True,
+        **attr_filters: search.AttributeFilter,
+    ) -> list[Element]:
+        """
+        find all descendants of this element matching all of the given filters, in
+        document order, waiting up to ``timeout`` seconds for at least one to appear.
+        returns an empty list if none does. takes the same filters as
+        :py:meth:`Tab.find`.
+
+        :param limit: the maximum number of elements to return.
+        """
+        criteria = search.build_criteria(name, attrs, string, css, xpath, attr_filters)
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_elements(
+            self._tab, criteria, scope, timeout, self, limit
+        )
+
+    async def select(
+        self,
+        selector: str,
+        timeout: float = 10,
+        *,
+        frames: bool = False,
+        shadow: bool = True,
+    ) -> Element:
+        """
+        find the first descendant of this element matching a css selector, waiting up
+        to ``timeout`` seconds for it to appear. shorthand for ``find(css=selector)``.
+
+        :raises ElementNotFoundError: when no element matches before the timeout.
+        """
+        criteria = search.SearchCriteria(css=selector.strip())
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_element(self._tab, criteria, scope, timeout, self)
+
+    async def select_all(
+        self,
+        selector: str,
+        timeout: float = 10,
+        *,
+        frames: bool = False,
+        shadow: bool = True,
+    ) -> list[Element]:
+        """
+        find all descendants of this element matching a css selector, waiting up to
+        ``timeout`` seconds for at least one to appear. shorthand for
+        ``find_all(css=selector)``.
+        """
+        criteria = search.SearchCriteria(css=selector.strip())
+        scope = search.SearchScope(shadow=shadow, frames=frames, remote_frames=frames)
+        return await search.wait_for_elements(self._tab, criteria, scope, timeout, self)
+
+    @deprecated(version="1.0.0", reason="Use find_all(css=..., timeout=0) instead")
     async def query_selector_all(self, selector: str) -> list[Element]:
         """
         like js querySelectorAll()
         """
-        await self.update()
-        return await self.tab.query_selector_all(selector, _node=self)
+        return await search.find_elements(
+            self._tab,
+            search.SearchCriteria(css=selector.strip()),
+            search.SearchScope(shadow=False),
+            self,
+        )
 
+    @deprecated(version="1.0.0", reason="Use find(css=..., timeout=0) instead")
     async def query_selector(self, selector: str) -> Element | None:
         """
         like js querySelector()
         """
-
-        await self.update()
-        return await self.tab.query_selector(selector, self)
+        items = await search.find_elements(
+            self._tab,
+            search.SearchCriteria(css=selector.strip()),
+            search.SearchScope(shadow=False),
+            self,
+            limit=1,
+        )
+        return items[0] if items else None
 
     async def screenshot_b64(
         self,

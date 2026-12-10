@@ -28,7 +28,7 @@ async def cf_find_interactive_challenge(
         challenge iframe element if found, otherwise (None, None, None).
     """
     logger.debug("Searching for Cloudflare interactive challenge elements...")
-    doc = await tab.send(cdp.dom.get_document(-1, True))
+    doc = await tab._get_dom_document()
     if not doc:
         logger.debug("DOM document not found.")
         return None, None, None
@@ -66,6 +66,11 @@ async def cf_find_interactive_challenge(
     # If the loops finish without finding anything, return None.
     logger.debug("Cloudflare interactive challenge not found.")
     return None, None, None
+
+
+async def _find_input(tab: Tab, selector: str) -> Element | None:
+    items = await tab.find_all(css=selector, timeout=0, limit=1)
+    return items[0] if items else None
 
 
 async def cf_wait_for_interactive_challenge(
@@ -218,11 +223,11 @@ async def verify_cf(
         else "input[name=cf-turnstile-response]"
     )
 
-    input_element = await tab.query_selector(current_selector)
+    input_element = await _find_input(tab, current_selector)
 
     if not input_element and not challenge_selector:
         current_selector = "input[name=cf_challenge_response]"
-        input_element = await tab.query_selector(current_selector)
+        input_element = await _find_input(tab, current_selector)
 
     if not input_element:
         return
@@ -237,7 +242,7 @@ async def verify_cf(
             return False
         try:
             await input_el
-            fresh_input = await tab.query_selector(current_sltr)
+            fresh_input = await _find_input(tab, current_sltr)
         except Exception as e:
             raise Exception(f"Error checking input element: {e}.")
         if (input_el.attrs.get("value") or not fresh_input) and ckbx_clckd:

@@ -24,7 +24,7 @@ async def wait_for_test_result(page: zd.Tab, label: zd.Element) -> zd.Element:
 async def test_browserscan(browser: zd.Browser) -> None:
     page = await browser.get("https://www.browserscan.net/bot-detection")
 
-    label = await page.find("Test Results:", timeout=15)
+    label = await page.find(string="Test Results:", timeout=15)
     result = await asyncio.wait_for(wait_for_test_result(page, label), timeout=15)
 
     assert result.text == "Normal"
