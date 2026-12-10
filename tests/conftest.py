@@ -85,6 +85,9 @@ class CreateBrowser(AbstractAsyncContextManager[zd.Browser]):
         browser_pid = self.browser._process_pid
         assert browser_pid is not None and browser_pid > 0
         await self.browser.wait(0)
+        # chrome on windows can take over 15s to load a new profile's cookie store, and every http request waits for it
+        assert self.browser.connection is not None
+        await self.browser.connection.send(zd.cdp.storage.get_cookies())
         return self.browser
 
     async def __aexit__(
