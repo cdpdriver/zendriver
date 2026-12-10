@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Search</title>
+    <style>.missing { color: red; }</style>
+</head>
+<body>
+<h1 id="title">Search page</h1>
+<ul id="fruits">
+    <li class="fruit red" data-count="42">Apples</li>
+    <li class="fruit yellow">Bananas</li>
+    <li class="vegetable">Carrots</li>
+</ul>
+<button id="login" class="btn primary">
+    <span>Log in</span>
+</button>
+<button id="signup" class="btn">Sign up</button>
+<p id="greeting">Hello <b>world</b></p>
+<input id="query" name="q" placeholder="Search here" value="Log in">
+<a id="docs" href="/docs">Docs</a>
+<a id="anchor">No link</a>
+<div id="open-host">
+    <template shadowrootmode="open">
+        <p class="shadowed" id="open-paragraph">Open shadow text</p>
+        <div id="nested-host">
+            <template shadowrootmode="closed">
+                <span class="shadowed" id="nested-span">Nested shadow text</span>
+            </template>
+        </div>
+    </template>
+</div>
+<div id="closed-host">
+    <template shadowrootmode="closed">
+        <button class="shadowed" id="closed-button">Closed shadow button</button>
+    </template>
+</div>
+<iframe id="frame" srcdoc="<p class='framed' id='framed-paragraph'>Frame text</p><div id='frame-host'><template shadowrootmode='open'><span class='framed' id='frame-shadow-span'>Frame shadow text</span></template></div>"></iframe>
+<script>const apples = "Apples in a script";</script>
+</body>
+</html>

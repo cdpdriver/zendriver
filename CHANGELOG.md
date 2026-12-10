@@ -9,11 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix text searches also matching elements by tag name, attribute name, CSS selector and XPath, so that for example `tab.find("button")` returned every button @stephanlensky
+- Fix `await tab(text=..., selector=...)` passing the text as a CSS selector and the selector as text @stephanlensky
+- Fix `Element.update()` and `verify_cf()` fetching a new document tree, which invalidated the node ids of elements found before @stephanlensky
+- Fix `Element.parent` returning `None` for elements inside same-origin iframes @stephanlensky
+
 ### Added
+
+- Add a [beautifulsoup](https://www.crummy.com/software/BeautifulSoup/bs4/doc/)-style API to find elements: `Tab.find()`, `Tab.find_all()`, `Element.find()` and `Element.find_all()` take a tag name, attribute filters and a `string=` text filter, each of which can be a string, regular expression, list, `True`/`False` or function, as well as `css=` and `xpath=` @stephanlensky
+- Search open and closed shadow roots by default when finding elements, which can be turned off with `shadow=False` @stephanlensky
+- Add `Element.select()` and `Element.select_all()` to find descendants of an element by CSS selector @stephanlensky
+- Add `ElementNotFoundError`, a subclass of `asyncio.TimeoutError`, raised when no element is found before the timeout @stephanlensky
 
 ### Changed
 
 - **Breaking:** `Browser.get()` now also waits for the new document to be parsed (`DOMContentLoaded`) before returning, so `document.body` is always available on the returned tab. If the page redirects with JavaScript first, it waits for the new document, and if the tab closes first, it raises `RuntimeError` @stephanlensky
+- **Breaking:** the first argument of `Tab.find()` and `Tab.find_all()` is now a tag name instead of a text. Use `tab.find(string="Log in")` for an exact text match, or `tab.find(string=re.compile("log in", re.I))` to match part of a text. The `text`, `best_match` and `return_enclosing_element` arguments were removed, and `include_frames` was renamed to `frames` @stephanlensky
+- **Breaking:** `Tab.find_all()` and `Tab.select_all()` now return an empty list instead of raising `asyncio.TimeoutError` when no element is found @stephanlensky
+- Deprecate `Tab.query_selector()`, `Tab.query_selector_all()`, `Tab.find_element_by_text()`, `Tab.find_elements_by_text()`, `Tab.xpath()`, `Tab.wait_for()`, `Tab.__call__()`, `Element.query_selector()` and `Element.query_selector_all()` in favor of `find()` and `find_all()`, and the `include_frames` argument of `Tab.select()` and `Tab.select_all()` in favor of `frames` @stephanlensky
 
 ### Removed
 

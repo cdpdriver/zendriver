@@ -22,7 +22,7 @@ Zendriver is a blazing fast, async-first, undetectable webscraping/web automatio
 - **Feature complete and easy to use** - Packed with allowing you to get up and running in just a few lines of code.
 - **First-class Docker support** - Traditionally, browser automation has been incredibly difficult to package with Docker, especially if you want to run real, GPU-accelerated Chrome (not headless). Now, deploying with Docker is easier than ever using the officially supported [zendriver-docker project template](https://github.com/cdpdriver/zendriver-docker).
 - **Automatic cookie and profile management** - By default, uses fresh profile on each run, cleaning up on exit. Or, save and load cookies to a file to avoid repeating tedious login steps.
-- **Smart element lookup** - Find elements selector or text, including iframe content. This could also be used as wait condition for a element to appear, since it will retry for the duration of `timeout` until found. Single element lookup by text using `tab.find()` accepts a `best_match flag`, which will not naively return the first match, but will match candidates by closest matching text length.
+- **Smart element lookup** - Find elements with a [beautifulsoup](https://www.crummy.com/software/BeautifulSoup/bs4/doc/)-style API (`tab.find("button", class_="primary", string="Log in")`), CSS selectors or XPath, including inside shadow roots and iframes. Lookups double as wait conditions, since they retry for the duration of `timeout` until an element is found.
 - **Easy debugging** - Descriptive `repr` for elements, which represents the element as HTML, makes debugging much easier.
 
 ## Installation

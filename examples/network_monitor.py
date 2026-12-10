@@ -1,3 +1,5 @@
+import re
+
 try:
     from zendriver import cdp, loop, start
 except (ModuleNotFoundError, ImportError):
@@ -17,13 +19,13 @@ async def main() -> None:
 
     tab = await browser.get("https://www.google.com/?hl=en")
 
-    reject_btn = await tab.find("reject all", best_match=True)
+    reject_btn = await tab.find(string=re.compile("reject all", re.I))
     await reject_btn.click()
 
     search_inp = await tab.select("textarea")
     await search_inp.send_keys("undetected zendriver")
 
-    search_btn = await tab.find("google search", True)
+    search_btn = await tab.find(attrs={"aria-label": "Google Search"})
     await search_btn.click()
 
     for _ in range(10):

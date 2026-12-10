@@ -82,12 +82,12 @@ async def test_targets_of_frames_removed_by_navigation_are_dropped(
     assert {frame.target_id for frame in new_frames} <= target_ids
 
 
-async def test_select_with_include_frames_clicks_element_in_cross_site_frame(
+async def test_select_with_frames_clicks_element_in_cross_site_frame(
     browser: zd.Browser, cross_site_iframe_url: str
 ) -> None:
     tab = await browser.get(cross_site_iframe_url)
 
-    button = await tab.select("#button", include_frames=True)
+    button = await tab.select("#button", frames=True)
     await button.mouse_click()
 
     for _ in range(50):
@@ -98,26 +98,58 @@ async def test_select_with_include_frames_clicks_element_in_cross_site_frame(
     assert text == "clicked"
 
 
-async def test_select_all_with_include_frames_searches_nested_cross_site_frames(
+async def test_select_all_with_frames_searches_nested_cross_site_frames(
     browser: zd.Browser, cross_site_iframe_url: str
 ) -> None:
     tab = await browser.get(cross_site_iframe_url)
-    await tab.select("#grandchild", include_frames=True)
+    await tab.select("#grandchild", frames=True)
 
-    paragraphs = await tab.select_all("p", include_frames=True)
+    paragraphs = await tab.select_all("p", frames=True)
 
     assert sorted(str(p.get("id")) for p in paragraphs) == ["child", "grandchild"]
 
 
-async def test_find_with_include_frames_searches_cross_site_frames(
+async def test_find_with_frames_searches_cross_site_frames(
     browser: zd.Browser, cross_site_iframe_url: str
 ) -> None:
     tab = await browser.get(cross_site_iframe_url)
 
-    paragraph = await tab.find("hello from nested iframe", include_frames=True)
+    paragraph = await tab.find(string="hello from nested iframe", frames=True)
 
     assert paragraph.get("id") == "grandchild"
     assert paragraph.tab.type_ == "iframe"
+
+
+async def test_find_all_with_frames_returns_cross_site_frames_in_document_order(
+    browser: zd.Browser, cross_site_iframe_url: str
+) -> None:
+    tab = await browser.get(cross_site_iframe_url)
+    await tab.select("#grandchild", frames=True)
+
+    elements = await tab.find_all(["p", "button", "iframe"], frames=True)
+
+    assert [element.get("id") for element in elements] == [
+        "child-frame",
+        "child",
+        "button",
+        "grandchild-frame",
+        "grandchild",
+    ]
+
+
+async def test_element_find_searches_cross_site_iframe(
+    browser: zd.Browser, cross_site_iframe_url: str
+) -> None:
+    tab = await browser.get(cross_site_iframe_url)
+    await tab.select("#grandchild", frames=True)
+    iframe = await tab.select("#child-frame")
+
+    paragraph = await iframe.find("p")
+    nested = await iframe.find("p", id="grandchild", frames=True)
+
+    assert paragraph.get("id") == "child"
+    assert paragraph.tab.type_ == "iframe"
+    assert nested.get("id") == "grandchild"
 
 
 async def test_element_get_frame_returns_frame_of_cross_site_iframe(

@@ -33,10 +33,10 @@ class _FakeChallengeIframe:
 
 
 class _HostElementNeverQueried:
-    async def query_selector(self, selector: str) -> None:
+    async def find_all(self, **kwargs: Any) -> None:
         raise AssertionError(
             "verify_cf() queried the shadow host for the response input; "
-            "it should query the document (tab.query_selector) instead"
+            "it should query the document (tab.find_all) instead"
         )
 
 
@@ -73,13 +73,13 @@ async def test_verify_cf_clicks_checkbox_when_input_is_document_level(
     monkeypatch.setattr(tab, "send", fake_send)
 
     input_element = _FakeInputElement()
-    query_selector_calls: list[str] = []
+    find_all_selectors: list[str] = []
 
-    async def fake_query_selector(selector: str) -> _FakeInputElement | None:
-        query_selector_calls.append(selector)
-        return input_element
+    async def fake_find_all(**kwargs: Any) -> list[_FakeInputElement]:
+        find_all_selectors.append(kwargs["css"])
+        return [input_element]
 
-    monkeypatch.setattr(tab, "query_selector", fake_query_selector)
+    monkeypatch.setattr(tab, "find_all", fake_find_all)
 
     click_calls: list[tuple[float, float]] = []
 
@@ -92,4 +92,4 @@ async def test_verify_cf_clicks_checkbox_when_input_is_document_level(
     await cloudflare_module.verify_cf(tab, click_delay=0, timeout=5)
 
     assert click_calls, "verify_cf() never clicked the checkbox"
-    assert query_selector_calls[0] == "input[name=cf-turnstile-response]"
+    assert find_all_selectors[0] == "input[name=cf-turnstile-response]"

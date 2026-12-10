@@ -213,6 +213,12 @@ def filter_recurse(
             result = filter_recurse(child, predicate)
             if result:
                 return result
+            if child.content_document is not None:
+                if predicate(child.content_document):
+                    return child.content_document
+                result = filter_recurse(child.content_document, predicate)
+                if result:
+                    return result
 
     return None
 

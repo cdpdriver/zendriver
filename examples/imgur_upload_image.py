@@ -7,6 +7,7 @@ except (ModuleNotFoundError, ImportError):
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
     from zendriver import *
 
+import re
 from pathlib import Path
 
 # interesting, this is a typical site which runs completely on javascript, and that causes
@@ -45,14 +46,11 @@ async def main():
     await temp_tab.close()
 
     # accept goddamn cookies
-    # the best_match flag will filter the best match from
-    # matching elements containing "consent" and takes the
-    # one having most similar text length
-    consent = await tab.find("Consent", best_match=True)
+    consent = await tab.find(string=re.compile("consent", re.I))
     await consent.click()
 
     # shortcut
-    await (await tab.find("new post", best_match=True)).click()
+    await (await tab.find(string=re.compile("new post", re.I))).click()
 
     file_input = await tab.select("input[type=file]")
     await file_input.send_file(save_path)
@@ -63,15 +61,14 @@ async def main():
     # wait until the grab link becomes clickable, by waiting for the toast message
     await tab.select(".Toast-message--check")
 
-    # this one is tricky. we are trying to find a element by text content
-    # usually. the text node itself is not needed, but it's enclosing element.
-    # in this case however, the text is NOT a text node, but an "placeholder" attribute of a span element.
-    # so for this one, we use the flag return_enclosing_element and set it to False
-    title_field = await tab.find("give your post a unique title", best_match=True)
+    # the text is not a text node here, but the "placeholder" attribute of a span element
+    title_field = await tab.find(
+        placeholder=re.compile("give your post a unique title", re.I)
+    )
     print(title_field)
     await title_field.send_keys("undetected zendriver")
 
-    grab_link = await tab.find("grab link", best_match=True)
+    grab_link = await tab.find(string=re.compile("grab link", re.I))
     await grab_link.click()
 
     # there is a delay for the link sharing popup.

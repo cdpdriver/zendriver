@@ -26,7 +26,7 @@ async def create_account(page: Tab, name: str, email: str, password: str) -> Non
     await asyncio.sleep(0.5)
 
     # Click through confirmation dialog
-    proceed_to_login = await page.find(text="Proceed to Login")
+    proceed_to_login = await page.find(string="Proceed to Login")
     await proceed_to_login.click()
 
 

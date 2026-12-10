@@ -9,7 +9,7 @@ async def test_visible_events(browser: zd.Browser) -> None:
     # Open the page
     main_page = await browser.get(sample_file("simple_editor.html"))
 
-    text_part = await main_page.find('//*[@id="editor"]')
+    text_part = await main_page.select("#editor")
 
     await text_part.mouse_click("left")
     for _ in range(50):
@@ -31,7 +31,7 @@ async def test_visible_events(browser: zd.Browser) -> None:
     )
 
     await text_part.send_keys(payloads)
-    check_part = await main_page.find('//*[@id="editor"]')
+    check_part = await main_page.select("#editor")
     assert len(check_part.children) == 4, "Expected 4 children after operations"
 
     expected_output = [
@@ -52,12 +52,12 @@ async def test_escape_key_popup(browser: zd.Browser) -> None:
     # the page registers its listeners in a script at the end of the body
     await main_page.wait_for_ready_state("complete")
 
-    status_check = await main_page.find('//*[@id="status"]')
+    status_check = await main_page.select("#status")
     assert (
         status_check.text == "Ready - Click button to open popUp"
     ), "There is something wrong with the page"
 
-    button = await main_page.find('//*[@id="mainpageButton"]')
+    button = await main_page.select("#mainpageButton")
     await button.mouse_click("left")
 
     await status_check
@@ -65,7 +65,7 @@ async def test_escape_key_popup(browser: zd.Browser) -> None:
         status_check.text == "popUp is OPEN - Press Escape to close"
     ), "Popup did not open correctly"
 
-    pop_up = await main_page.find('//*[@id="mainpage"]/div')
+    pop_up = await main_page.select("#mainpage > div")
     await pop_up.send_keys(SpecialKeys.ESCAPE)
 
     await status_check
