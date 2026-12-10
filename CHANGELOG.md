@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `Browser.get()` now also waits for the new document to be parsed (`DOMContentLoaded`) before returning, so `document.body` is always available on the returned tab. If the page redirects with JavaScript first, it waits for the new document, and if the tab closes first, it raises `RuntimeError` @stephanlensky
+- **Breaking:** `Browser.get()` now also waits for the new document to be parsed (`DOMContentLoaded`) before returning, so `document.body` is always available on the returned tab. If the page redirects with JavaScript first, it waits for the new document, and if the tab closes first, it raises `RuntimeError` @stephanlensky
 
 ### Removed
 
