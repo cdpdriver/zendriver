@@ -456,6 +456,8 @@ def find_executable(browser: BrowserType = "auto") -> PathLike:
                         "google-chrome",
                         "chromium",
                         "chromium-browser",
+                        "ungoogled-chromium-browser",
+                        "ungoogled-chromium",
                         "chrome",
                         "google-chrome-stable",
                     ):

@@ -1,12 +1,33 @@
+import os
 import pathlib
+import sys
 
 import pytest
 
 import zendriver as zd
+from zendriver.core import config
 
 # The path is never executed, it only has to be set so that Config does not try to
 # autodetect a browser binary on machines that do not have one installed.
 FAKE_BROWSER_PATH = "/path/to/browser"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="PATH lookup is POSIX-only")
+@pytest.mark.parametrize(
+    "binary_name", ["ungoogled-chromium-browser", "ungoogled-chromium"]
+)
+def test_find_executable_detects_ungoogled_chromium(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, binary_name: str
+) -> None:
+    browser = tmp_path / binary_name
+    browser.write_text("#!/bin/sh\n")
+    browser.chmod(0o755)
+    monkeypatch.setattr(config, "is_posix", True)
+    monkeypatch.setattr(config.sys, "platform", "linux")
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert config.find_executable("chrome") == os.path.normpath(str(browser))
+    assert config.find_executable("auto") == os.path.normpath(str(browser))
 
 
 def test_lang_is_added_to_browser_args() -> None:
